@@ -15,8 +15,14 @@
 1. Integration Page: 用户在界面上操作，填写账号密码，集成账户。
 2. User Page: 配置User和Family的关系。
 3. Show Page: 展示Family的balance，以及Family中每个User的balance。
-# Tech Stack
+# Technical Details
+## Tech Stack
 1. Frontend: 根据需求帮我选择一个轻便现代的前端框架，支持响应式设计，能够快速开发出符合需求的界面。
 2. Backend: Node.js
 3. Database: SQLite
 4. Hosting: localhost
+## Design Principle
+1. 响应式设计: 确保系统在不同设备上都有良好的用户体验，包括手机、平板、电脑等。
+2. 快速开发: 选择一个前端框架，能够快速开发出符合需求的界面。
+3. 可维护性: 系统的代码要易于维护，方便后续的功能扩展和bug修复。
+4. TDD: 采用测试驱动开发的方式，确保系统的每个功能都有对应的测试用例，方便后续的维护和扩展。
