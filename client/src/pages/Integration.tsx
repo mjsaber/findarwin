@@ -8,19 +8,37 @@ export default function Integration() {
   const [token, setToken] = useState<string | null>(null);
   const [userId, setUserId] = useState<string>('');
   const [users, setUsers] = useState<any[]>([]);
+  const [families, setFamilies] = useState<any[]>([]);
+  const [selectedFamilyId, setSelectedFamilyId] = useState<string>('');
 
   useEffect(() => {
-    // Fetch families and then users of the first family
+    // Fetch families
     axios.get(`${API_URL}/families`).then(res => {
-      if (res.data.length > 0) {
-        const familyId = res.data[0].id;
-        axios.get(`${API_URL}/families/${familyId}/users`).then(uRes => {
-          setUsers(uRes.data);
-          if (uRes.data.length > 0) setUserId(uRes.data[0].id);
-        });
+      const sortedFamilies = [...res.data].sort((a: any, b: any) => {
+        if (a.name === 'Test Family') return 1;
+        if (b.name === 'Test Family') return -1;
+        return 0;
+      });
+      setFamilies(sortedFamilies);
+      if (sortedFamilies.length > 0) {
+        setSelectedFamilyId(sortedFamilies[0].id);
       }
     });
   }, []);
+
+  useEffect(() => {
+    if (!selectedFamilyId) return;
+
+    axios.get(`${API_URL}/families/${selectedFamilyId}/users`).then(uRes => {
+      setUsers(uRes.data);
+      if (uRes.data.length > 0) {
+        setUserId(uRes.data[0].id);
+      } else {
+        setUserId('');
+        setToken(null);
+      }
+    });
+  }, [selectedFamilyId]);
 
   const onSuccess = useCallback(async (public_token: string) => {
     try {
@@ -56,19 +74,33 @@ export default function Integration() {
   return (
     <div className="p-4">
       <h2 className="text-2xl font-bold mb-4">Link Bank Account</h2>
+
       <div className="mb-4">
-        <label className="block text-sm font-medium text-gray-700">Select User</label>
-        <select 
-            value={userId} 
-            onChange={(e) => setUserId(e.target.value)}
-            className="mt-1 block w-full pl-3 pr-10 py-2 text-base border-gray-300 focus:outline-none focus:ring-indigo-500 focus:border-indigo-500 sm:text-sm rounded-md"
+        <label className="block text-sm font-medium text-gray-700">Select Family</label>
+        <select
+          value={selectedFamilyId}
+          onChange={(e) => setSelectedFamilyId(e.target.value)}
+          className="mt-1 block w-full pl-3 pr-10 py-2 text-base border-gray-300 focus:outline-none focus:ring-indigo-500 focus:border-indigo-500 sm:text-sm rounded-md"
         >
-            {users.map((u) => (
-                <option key={u.id} value={u.id}>{u.name}</option>
-            ))}
+          {families.map((f) => (
+            <option key={f.id} value={f.id}>{f.name}</option>
+          ))}
         </select>
       </div>
-      
+
+      <div className="mb-4">
+        <label className="block text-sm font-medium text-gray-700">Select User</label>
+        <select
+          value={userId}
+          onChange={(e) => setUserId(e.target.value)}
+          className="mt-1 block w-full pl-3 pr-10 py-2 text-base border-gray-300 focus:outline-none focus:ring-indigo-500 focus:border-indigo-500 sm:text-sm rounded-md"
+        >
+          {users.map((u) => (
+            <option key={u.id} value={u.id}>{u.name}</option>
+          ))}
+        </select>
+      </div>
+
       {token ? (
         <button
           onClick={() => open()}
@@ -78,7 +110,7 @@ export default function Integration() {
           Connect a Bank Account
         </button>
       ) : (
-        <p>Loading Link Token...</p>
+        <p>{userId ? "Loading Link Token..." : "Please select a user"}</p>
       )}
     </div>
   );
