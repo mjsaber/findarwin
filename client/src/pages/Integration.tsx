@@ -1,15 +1,15 @@
-import { useCallback, useEffect, useState } from 'react';
-import { usePlaidLink } from 'react-plaid-link';
+import { useEffect, useState } from 'react';
 import axios from 'axios';
 
 const API_URL = 'http://localhost:3001';
 
 export default function Integration() {
-  const [token, setToken] = useState<string | null>(null);
   const [userId, setUserId] = useState<string>('');
   const [users, setUsers] = useState<any[]>([]);
   const [families, setFamilies] = useState<any[]>([]);
   const [selectedFamilyId, setSelectedFamilyId] = useState<string>('');
+  const [syncStatus, setSyncStatus] = useState<string>('');
+  const [loading, setLoading] = useState(false);
 
   useEffect(() => {
     // Fetch families
@@ -35,45 +35,37 @@ export default function Integration() {
         setUserId(uRes.data[0].id);
       } else {
         setUserId('');
-        setToken(null);
       }
     });
   }, [selectedFamilyId]);
 
-  const onSuccess = useCallback(async (public_token: string) => {
+  const handleSync = async () => {
+    if (!userId) return;
+
+    setLoading(true);
+    setSyncStatus('Syncing...');
+
     try {
-      await axios.post(`${API_URL}/plaid/exchange-token`, {
-        public_token,
-        userId,
-      });
-      alert('Account linked successfully!');
+      const res = await axios.post(`${API_URL}/simplefin/sync`, { userId });
+      setSyncStatus(`Successfully synced ${res.data.count} accounts!`);
     } catch (e) {
       console.error(e);
-      alert('Failed to link account');
+      setSyncStatus('Failed to sync accounts. Check server logs.');
+    } finally {
+      setLoading(false);
     }
-  }, [userId]);
-
-  const { open, ready } = usePlaidLink({
-    token,
-    onSuccess,
-  });
-
-  useEffect(() => {
-    const createLinkToken = async () => {
-      if (!userId) return;
-      try {
-        const res = await axios.post(`${API_URL}/plaid/link-token`, { userId });
-        setToken(res.data.link_token);
-      } catch (e) {
-        console.error(e);
-      }
-    };
-    if (userId) createLinkToken();
-  }, [userId]);
+  };
 
   return (
     <div className="p-4">
-      <h2 className="text-2xl font-bold mb-4">Link Bank Account</h2>
+      <h2 className="text-2xl font-bold mb-4">Link Bank Account (SimpleFIN)</h2>
+
+      <div className="mb-4 bg-blue-50 p-4 rounded-md border border-blue-200">
+        <p className="text-sm text-blue-800">
+          <strong>Note:</strong> This integration uses SimpleFIN Bridge.
+          Ensure your server is configured with a valid <code>ACCESS_URL</code>.
+        </p>
+      </div>
 
       <div className="mb-4">
         <label className="block text-sm font-medium text-gray-700">Select Family</label>
@@ -101,16 +93,20 @@ export default function Integration() {
         </select>
       </div>
 
-      {token ? (
+      <div className="mt-6">
         <button
-          onClick={() => open()}
-          disabled={!ready}
-          className="bg-blue-600 text-white px-4 py-2 rounded hover:bg-blue-700 disabled:opacity-50"
+          onClick={handleSync}
+          disabled={loading || !userId}
+          className="bg-green-600 text-white px-6 py-3 rounded-md hover:bg-green-700 disabled:opacity-50 font-medium"
         >
-          Connect a Bank Account
+          {loading ? 'Syncing...' : 'Sync Accounts from SimpleFIN'}
         </button>
-      ) : (
-        <p>{userId ? "Loading Link Token..." : "Please select a user"}</p>
+      </div>
+
+      {syncStatus && (
+        <div className={`mt-4 p-3 rounded ${syncStatus.includes('Failed') ? 'bg-red-100 text-red-800' : 'bg-green-100 text-green-800'}`}>
+          {syncStatus}
+        </div>
       )}
     </div>
   );

@@ -17,7 +17,15 @@ router.post('/', async (req, res) => {
 
 router.get('/', async (req, res) => {
   try {
-    const families = await prisma.family.findMany();
+    const families = await prisma.family.findMany({
+      include: {
+        users: {
+          include: {
+            accounts: true
+          }
+        }
+      }
+    });
     res.json(families);
   } catch (error) {
     res.status(500).json({ error: 'Failed to fetch families' });

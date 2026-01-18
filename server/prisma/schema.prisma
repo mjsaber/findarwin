@@ -29,14 +29,31 @@ model Account {
   id               String   @id @default(uuid())
   userId           String
   user             User     @relation(fields: [userId], references: [id])
-  plaidAccessToken String
-  plaidItemId      String?
+  simpleFinId      String?  // SimpleFIN Account ID
   institutionName  String?
   accountName      String?
-  mask             String?
   type             String?
   balance          Float?
+  currency         String?
   lastUpdated      DateTime?
+  
+  // Configuration
+  includeInCharts  Boolean  @default(true)
+  isLiability      Boolean  @default(false)
+
+  // Relations
+  history          BalanceHistory[]
+  
   createdAt        DateTime @default(now())
   updatedAt        DateTime @updatedAt
+}
+
+model BalanceHistory {
+  id        String   @id @default(uuid())
+  accountId String
+  account   Account  @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  balance   Float
+  timestamp DateTime @default(now())
+
+  @@index([accountId])
 }
