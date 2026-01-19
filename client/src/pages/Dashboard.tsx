@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
 import axios from 'axios';
-import { Chart as ChartJS, ArcElement, Tooltip, Legend, CategoryScale, LinearScale, PointElement, LineElement, Title } from 'chart.js';
-import { Pie, Line } from 'react-chartjs-2';
+import { Chart as ChartJS, ArcElement, Tooltip, Legend, CategoryScale, LinearScale, PointElement, LineElement, Title, Filler } from 'chart.js';
+import { Pie } from 'react-chartjs-2';
+import LabelTrendChart from '../components/LabelTrendChart';
 
-ChartJS.register(ArcElement, Tooltip, Legend, CategoryScale, LinearScale, PointElement, LineElement, Title);
+ChartJS.register(ArcElement, Tooltip, Legend, CategoryScale, LinearScale, PointElement, LineElement, Title, Filler);
 
 const API_URL = 'http://localhost:3001';
 
@@ -20,8 +21,20 @@ interface Account {
   };
 }
 
+interface HistoryEntry {
+  timestamp: string;
+  totalBalance: number;
+}
+
+interface LabelHistory {
+  labelId: string;
+  labelName: string;
+  history: HistoryEntry[];
+}
+
 export default function Dashboard() {
   const [accounts, setAccounts] = useState<Account[]>([]);
+  const [labelHistories, setLabelHistories] = useState<LabelHistory[]>([]);
 
   useEffect(() => {
     // Fetch accounts directly
@@ -29,6 +42,13 @@ export default function Dashboard() {
       setAccounts(res.data);
     }).catch(err => {
       console.error("Failed to fetch accounts", err);
+    });
+
+    // Fetch label histories for trend charts
+    axios.get(`${API_URL}/labels/history`).then(res => {
+      setLabelHistories(res.data.labels);
+    }).catch(err => {
+      console.error("Failed to fetch label history", err);
     });
   }, []);
 
@@ -86,23 +106,29 @@ export default function Dashboard() {
         </div>
       </div>
 
-      {/* Charts */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-        <div className="bg-white p-6 rounded-lg shadow">
-          <h3 className="text-lg font-medium mb-4">Allocation by Label</h3>
-          <div className="h-64 flex justify-center">
-            {accounts.length > 0 ? <Pie data={pieData} /> : <p className="text-gray-400 self-center">No data</p>}
-          </div>
-        </div>
-
-        {/* Placeholder for History Chart */}
-        <div className="bg-white p-6 rounded-lg shadow">
-          <h3 className="text-lg font-medium mb-4">Balance History (Coming Soon)</h3>
-          <div className="h-64 flex items-center justify-center bg-gray-50 rounded">
-            <p className="text-gray-400">History chart will appear here after data accumulation</p>
-          </div>
+      {/* Allocation Chart */}
+      <div className="bg-white p-6 rounded-lg shadow">
+        <h3 className="text-lg font-medium mb-4">Allocation by Label</h3>
+        <div className="h-64 flex justify-center">
+          {accounts.length > 0 ? <Pie data={pieData} /> : <p className="text-gray-400 self-center">No data</p>}
         </div>
       </div>
+
+      {/* Balance Trend Charts by Label */}
+      {labelHistories.length > 0 && (
+        <div>
+          <h3 className="text-xl font-semibold mb-4">Balance Trends by Label</h3>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+            {labelHistories.map((label) => (
+              <LabelTrendChart
+                key={label.labelId}
+                labelName={label.labelName}
+                history={label.history}
+              />
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Recent Accounts List */}
       <div className="bg-white shadow rounded-lg overflow-hidden">

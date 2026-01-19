@@ -69,6 +69,71 @@ router.post('/', async (req, res) => {
   }
 });
 
+// GET /labels/history - Get aggregated balance history for all labels
+// NOTE: This must be defined BEFORE /:id routes to avoid matching "history" as an id
+router.get('/history', async (req, res) => {
+  try {
+    const { startDate, endDate } = req.query;
+
+    // Build date filter
+    const dateFilter: { gte?: Date; lte?: Date } = {};
+    if (startDate && typeof startDate === 'string') {
+      dateFilter.gte = new Date(startDate);
+    }
+    if (endDate && typeof endDate === 'string') {
+      dateFilter.lte = new Date(endDate);
+    }
+
+    // Get all labels with their accounts and balance history
+    const labels = await prisma.label.findMany({
+      include: {
+        accounts: {
+          include: {
+            history: {
+              where: Object.keys(dateFilter).length > 0 ? { timestamp: dateFilter } : undefined,
+              orderBy: { timestamp: 'asc' },
+            },
+          },
+        },
+      },
+      orderBy: { name: 'asc' },
+    });
+
+    // Aggregate balance history per label
+    const result = labels.map((label) => {
+      // Collect all unique timestamps across all accounts in this label
+      const timestampMap = new Map<string, number>();
+
+      for (const account of label.accounts) {
+        for (const historyEntry of account.history) {
+          const key = historyEntry.timestamp.toISOString();
+          const currentTotal = timestampMap.get(key) || 0;
+          timestampMap.set(key, currentTotal + historyEntry.balance);
+        }
+      }
+
+      // Convert to sorted array
+      const history = Array.from(timestampMap.entries())
+        .map(([timestamp, totalBalance]) => ({
+          timestamp,
+          totalBalance,
+        }))
+        .sort((a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime());
+
+      return {
+        labelId: label.id,
+        labelName: label.name,
+        history,
+      };
+    });
+
+    res.json({ labels: result });
+  } catch (error: any) {
+    console.error('Failed to fetch label history:', error);
+    res.status(500).json({ error: 'Failed to fetch label history' });
+  }
+});
+
 // PATCH /labels/:id - Update a label
 router.patch('/:id', async (req, res) => {
   const { id } = req.params;
@@ -120,6 +185,69 @@ router.delete('/:id', async (req, res) => {
     }
     console.error('Failed to delete label:', error);
     res.status(500).json({ error: 'Failed to delete label' });
+  }
+});
+
+// GET /labels/:id/history - Get aggregated balance history for a specific label
+router.get('/:id/history', async (req, res) => {
+  const { id } = req.params;
+  const { startDate, endDate } = req.query;
+
+  try {
+    // Build date filter
+    const dateFilter: { gte?: Date; lte?: Date } = {};
+    if (startDate && typeof startDate === 'string') {
+      dateFilter.gte = new Date(startDate);
+    }
+    if (endDate && typeof endDate === 'string') {
+      dateFilter.lte = new Date(endDate);
+    }
+
+    const label = await prisma.label.findUnique({
+      where: { id },
+      include: {
+        accounts: {
+          include: {
+            history: {
+              where: Object.keys(dateFilter).length > 0 ? { timestamp: dateFilter } : undefined,
+              orderBy: { timestamp: 'asc' },
+            },
+          },
+        },
+      },
+    });
+
+    if (!label) {
+      return res.status(404).json({ error: 'Label not found' });
+    }
+
+    // Aggregate balance history - sum balances at each timestamp
+    const timestampMap = new Map<string, number>();
+
+    for (const account of label.accounts) {
+      for (const historyEntry of account.history) {
+        const key = historyEntry.timestamp.toISOString();
+        const currentTotal = timestampMap.get(key) || 0;
+        timestampMap.set(key, currentTotal + historyEntry.balance);
+      }
+    }
+
+    // Convert to sorted array
+    const history = Array.from(timestampMap.entries())
+      .map(([timestamp, totalBalance]) => ({
+        timestamp,
+        totalBalance,
+      }))
+      .sort((a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime());
+
+    res.json({
+      labelId: label.id,
+      labelName: label.name,
+      history,
+    });
+  } catch (error: any) {
+    console.error('Failed to fetch label history:', error);
+    res.status(500).json({ error: 'Failed to fetch label history' });
   }
 });
 
