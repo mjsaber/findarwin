@@ -7,19 +7,9 @@ generator client {
   provider = "prisma-client-js"
 }
 
-model Family {
-  id        String   @id @default(uuid())
-  name      String
-  users     User[]
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
-}
-
-model User {
+model Label {
   id        String    @id @default(uuid())
-  name      String
-  familyId  String
-  family    Family    @relation(fields: [familyId], references: [id])
+  name      String    @unique
   accounts  Account[]
   createdAt DateTime  @default(now())
   updatedAt DateTime  @updatedAt
@@ -27,8 +17,6 @@ model User {
 
 model Account {
   id               String   @id @default(uuid())
-  userId           String
-  user             User     @relation(fields: [userId], references: [id])
   simpleFinId      String?  // SimpleFIN Account ID
   institutionName  String?
   accountName      String?
@@ -36,14 +24,14 @@ model Account {
   balance          Float?
   currency         String?
   lastUpdated      DateTime?
-  
-  // Configuration
-  includeInCharts  Boolean  @default(true)
-  isLiability      Boolean  @default(false)
+
+  // Label relationship
+  labelId          String?
+  label            Label?   @relation(fields: [labelId], references: [id])
 
   // Relations
   history          BalanceHistory[]
-  
+
   createdAt        DateTime @default(now())
   updatedAt        DateTime @updatedAt
 }

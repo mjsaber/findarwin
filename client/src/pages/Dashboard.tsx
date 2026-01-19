@@ -1,5 +1,9 @@
 import { useEffect, useState } from 'react';
 import axios from 'axios';
+import { Chart as ChartJS, ArcElement, Tooltip, Legend, CategoryScale, LinearScale, PointElement, LineElement, Title } from 'chart.js';
+import { Pie, Line } from 'react-chartjs-2';
+
+ChartJS.register(ArcElement, Tooltip, Legend, CategoryScale, LinearScale, PointElement, LineElement, Title);
 
 const API_URL = 'http://localhost:3001';
 
@@ -10,155 +14,134 @@ interface Account {
   balance: number;
   currency: string;
   type: string;
-  lastUpdated: string;
-  includeInCharts: boolean;
-  isLiability: boolean;
-}
-
-interface User {
-  id: string;
-  name: string;
-  accounts: Account[];
-}
-
-interface Family {
-  id: string;
-  name: string;
-  users: User[];
+  label?: {
+    name: string;
+    color?: string;
+  };
 }
 
 export default function Dashboard() {
-  const [families, setFamilies] = useState<Family[]>([]);
-
-  const fetchFamilies = () => {
-    axios.get(`${API_URL}/families`).then(res => {
-      const sortedFamilies = [...res.data].sort((a: any, b: any) => {
-        if (a.name === 'Test Family') return 1;
-        if (b.name === 'Test Family') return -1;
-        return 0;
-      });
-      setFamilies(sortedFamilies);
-    });
-  };
+  const [accounts, setAccounts] = useState<Account[]>([]);
 
   useEffect(() => {
-    fetchFamilies();
+    // Fetch accounts directly
+    axios.get(`${API_URL}/accounts`).then(res => {
+      setAccounts(res.data);
+    }).catch(err => {
+      console.error("Failed to fetch accounts", err);
+    });
   }, []);
 
-  const toggleAccountSetting = async (accountId: string, setting: 'includeInCharts' | 'isLiability', currentValue: boolean) => {
-    try {
-      await axios.patch(`${API_URL}/accounts/${accountId}`, {
-        [setting]: !currentValue
-      });
-      // Optimistic update or refetch
-      fetchFamilies();
-    } catch (e) {
-      console.error('Failed to update account setting', e);
-    }
-  };
+  const totalBalance = accounts.reduce((sum, acc) => sum + (acc.balance || 0), 0);
 
-  const formatCurrency = (amount: number, currency: string) => {
-    return new Intl.NumberFormat('en-US', {
-      style: 'currency',
-      currency: currency || 'USD',
-    }).format(amount);
+  // Group by Label
+  const accountsByLabel = accounts.reduce((acc, account) => {
+    const labelName = account.label?.name || 'Unlabeled';
+    if (!acc[labelName]) {
+      acc[labelName] = 0;
+    }
+    acc[labelName] += account.balance || 0;
+    return acc;
+  }, {} as Record<string, number>);
+
+  const pieData = {
+    labels: Object.keys(accountsByLabel),
+    datasets: [
+      {
+        data: Object.values(accountsByLabel),
+        backgroundColor: [
+          '#FF6384',
+          '#36A2EB',
+          '#FFCE56',
+          '#4BC0C0',
+          '#9966FF',
+          '#FF9F40',
+          '#C9CBCF',
+        ],
+      },
+    ],
   };
 
   return (
-    <div className="p-4 space-y-8">
+    <div className="p-4 space-y-6">
       <h2 className="text-2xl font-bold mb-4">Dashboard</h2>
 
-      {families.length === 0 && <p>No families found. Go to Settings to create one.</p>}
+      {/* Summary Cards */}
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <div className="bg-white p-6 rounded-lg shadow">
+          <h3 className="text-gray-500 text-sm font-medium">Total Net Worth</h3>
+          <p className={`text-3xl font-bold mt-2 ${totalBalance >= 0 ? 'text-gray-900' : 'text-red-600'}`}>
+            {new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(totalBalance)}
+          </p>
+        </div>
+        <div className="bg-white p-6 rounded-lg shadow">
+          <h3 className="text-gray-500 text-sm font-medium">Total Accounts</h3>
+          <p className="text-3xl font-bold mt-2 text-gray-900">{accounts.length}</p>
+        </div>
+        <div className="bg-white p-6 rounded-lg shadow">
+          <h3 className="text-gray-500 text-sm font-medium">Unlabeled Accounts</h3>
+          <p className="text-3xl font-bold mt-2 text-yellow-600">
+            {accounts.filter(a => !a.label).length}
+          </p>
+        </div>
+      </div>
 
-      {families.map(f => {
-        const users = f.users || [];
-        const familyTotal = users.reduce((total, user) => {
-          const accounts = user.accounts || [];
-          return total + accounts.reduce((accTotal, acc) => {
-            if (!acc.includeInCharts) return accTotal;
-            const balance = acc.isLiability ? -(acc.balance || 0) : (acc.balance || 0);
-            return accTotal + balance;
-          }, 0);
-        }, 0);
-
-        return (
-          <div key={f.id} className="bg-white shadow rounded-lg overflow-hidden mb-6">
-            <div className="bg-gray-50 px-6 py-4 border-b border-gray-200 flex justify-between items-center">
-              <h3 className="text-xl font-semibold text-gray-800">{f.name}</h3>
-              <span className={`text-lg font-bold ${familyTotal >= 0 ? 'text-green-600' : 'text-red-600'}`}>
-                Total: {formatCurrency(familyTotal, 'USD')}
-              </span>
-            </div>
-
-            <div className="p-6">
-              {users.length === 0 ? (
-                <p className="text-gray-500 italic">No users in this family.</p>
-              ) : (
-                <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-3">
-                  {users.map(user => {
-                    const accounts = user.accounts || [];
-                    const userTotal = accounts.reduce((t, acc) => {
-                      if (!acc.includeInCharts) return t;
-                      const balance = acc.isLiability ? -(acc.balance || 0) : (acc.balance || 0);
-                      return t + balance;
-                    }, 0);
-
-                    return (
-                      <div key={user.id} className="border rounded-md p-4 bg-gray-50">
-                        <div className="flex justify-between items-center mb-3 border-b pb-2">
-                          <h4 className="font-medium text-lg">{user.name}</h4>
-                          <span className={`font-bold ${userTotal >= 0 ? 'text-gray-700' : 'text-red-600'}`}>
-                            {formatCurrency(userTotal, 'USD')}
-                          </span>
-                        </div>
-
-                        {accounts.length === 0 ? (
-                          <p className="text-sm text-gray-500">No accounts linked.</p>
-                        ) : (
-                          <ul className="space-y-4">
-                            {accounts.map(acc => (
-                              <li key={acc.id} className="flex flex-col text-sm border-b pb-2 last:border-0">
-                                <div className="flex justify-between items-start mb-1">
-                                  <div className="flex flex-col">
-                                    <span className={`font-medium ${!acc.includeInCharts ? 'text-gray-400 line-through' : 'text-gray-700'}`}>
-                                      {acc.accountName}
-                                    </span>
-                                    <span className="text-xs text-gray-500">{acc.institutionName}</span>
-                                  </div>
-                                  <span className={`${acc.balance >= 0 ? 'text-gray-900' : 'text-red-600'} font-mono`}>
-                                    {formatCurrency(acc.balance, acc.currency)}
-                                  </span>
-                                </div>
-
-                                <div className="flex space-x-2 mt-1 justify-end">
-                                  <button
-                                    onClick={() => toggleAccountSetting(acc.id, 'includeInCharts', acc.includeInCharts)}
-                                    className={`text-xs px-2 py-0.5 rounded border ${acc.includeInCharts ? 'bg-blue-50 text-blue-600 border-blue-200' : 'bg-gray-100 text-gray-400 border-gray-200'}`}
-                                    title="Toggle visibility in charts"
-                                  >
-                                    {acc.includeInCharts ? 'Visible' : 'Hidden'}
-                                  </button>
-                                  <button
-                                    onClick={() => toggleAccountSetting(acc.id, 'isLiability', acc.isLiability)}
-                                    className={`text-xs px-2 py-0.5 rounded border ${acc.isLiability ? 'bg-red-50 text-red-600 border-red-200' : 'bg-green-50 text-green-600 border-green-200'}`}
-                                    title="Toggle Asset/Liability"
-                                  >
-                                    {acc.isLiability ? 'Liability' : 'Asset'}
-                                  </button>
-                                </div>
-                              </li>
-                            ))}
-                          </ul>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
+      {/* Charts */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+        <div className="bg-white p-6 rounded-lg shadow">
+          <h3 className="text-lg font-medium mb-4">Allocation by Label</h3>
+          <div className="h-64 flex justify-center">
+            {accounts.length > 0 ? <Pie data={pieData} /> : <p className="text-gray-400 self-center">No data</p>}
           </div>
-        );
-      })}
+        </div>
+
+        {/* Placeholder for History Chart */}
+        <div className="bg-white p-6 rounded-lg shadow">
+          <h3 className="text-lg font-medium mb-4">Balance History (Coming Soon)</h3>
+          <div className="h-64 flex items-center justify-center bg-gray-50 rounded">
+            <p className="text-gray-400">History chart will appear here after data accumulation</p>
+          </div>
+        </div>
+      </div>
+
+      {/* Recent Accounts List */}
+      <div className="bg-white shadow rounded-lg overflow-hidden">
+        <div className="px-6 py-4 border-b border-gray-200">
+          <h3 className="text-lg font-medium">Accounts</h3>
+        </div>
+        <div className="overflow-x-auto">
+          <table className="min-w-full divide-y divide-gray-200">
+            <thead className="bg-gray-50">
+              <tr>
+                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Name</th>
+                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Institution</th>
+                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Label</th>
+                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Balance</th>
+              </tr>
+            </thead>
+            <tbody className="bg-white divide-y divide-gray-200">
+              {accounts.map(acc => (
+                <tr key={acc.id}>
+                  <td className="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">{acc.accountName}</td>
+                  <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">{acc.institutionName}</td>
+                  <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
+                    {acc.label ? (
+                      <span className="px-2 inline-flex text-xs leading-5 font-semibold rounded-full bg-blue-100 text-blue-800">
+                        {acc.label.name}
+                      </span>
+                    ) : (
+                      <span className="text-gray-400 italic">None</span>
+                    )}
+                  </td>
+                  <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900 font-mono">
+                    {new Intl.NumberFormat('en-US', { style: 'currency', currency: acc.currency || 'USD' }).format(acc.balance)}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
     </div>
   );
 }

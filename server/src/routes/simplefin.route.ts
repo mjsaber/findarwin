@@ -51,7 +51,6 @@ router.post('/setup-url', async (req, res) => {
 
 // Sync data from SimpleFIN
 router.post('/sync', async (req, res) => {
-  const { userId } = req.body;
   const accessUrl = process.env.ACCESS_URL;
 
   if (!accessUrl) {
@@ -60,13 +59,9 @@ router.post('/sync', async (req, res) => {
 
   try {
     // Access URL should be ready to use directly (e.g., https://user:pass@bridge.simplefin.org/simplefin/accounts)
-
-    // Append /accounts if not present (SimpleFIN Access URL usually ends with /simplefin, but sometimes user might paste just base URL)
-    // Actually, usually Access URL is like .../simplefin. We need to append /accounts to get data.
-
+    // Append /accounts if not present
     let fetchUrl = accessUrl;
     if (!fetchUrl.endsWith('/accounts')) {
-      // If it ends with slash, remove it
       if (fetchUrl.endsWith('/')) {
         fetchUrl = fetchUrl.slice(0, -1);
       }
@@ -78,33 +73,20 @@ router.post('/sync', async (req, res) => {
     const response = await axios.get(fetchUrl);
     const data = response.data;
 
-    // Data structure:
-    // {
-    //   "accounts": [
-    //     {
-    //       "id": "...",
-    //       "name": "...",
-    //       "currency": "USD",
-    //       "balance": "123.45",
-    //       "available-balance": "100.00",
-    //       "balance-date": 1234567890,
-    //       "org": { "domain": "...", "name": "..." }
-    //     }
-    //   ]
-    // }
-
     const accounts = data.accounts;
     const syncedAccounts = [];
 
-    for (const acc of accounts) {
-      // In a real multi-user app, you might want to filter which accounts belong to which user.
-      // For now, we link ALL fetched accounts to the specified userId.
-      // To avoid duplicates, we check if account already exists.
+    // DEBUG: Log the first account to see available fields
+    if (accounts.length > 0) {
+      console.log('DEBUG: First Account Keys:', Object.keys(accounts[0]));
+      console.log('DEBUG: First Account Data:', JSON.stringify(accounts[0], null, 2));
+    }
 
+    for (const acc of accounts) {
       const balance = parseFloat(acc.balance); // SimpleFIN returns string
       const balanceDate = new Date(acc['balance-date'] * 1000);
 
-      // Since we can't easily upsert without unique, let's do manual check-and-update
+      // Check if account already exists
       const existing = await prisma.account.findFirst({
         where: { simpleFinId: acc.id }
       });
@@ -112,14 +94,13 @@ router.post('/sync', async (req, res) => {
       let accountId = '';
 
       if (existing) {
-        // Keep existing config (includeInCharts, isLiability)
+        // Update existing account with latest data
+        // NOTE: We do NOT update accountName/institutionName here to preserve user customizations
         await prisma.account.update({
           where: { id: existing.id },
           data: {
             balance: balance,
             lastUpdated: balanceDate,
-            accountName: acc.name,
-            institutionName: acc.org.name,
           }
         });
         accountId = existing.id;
@@ -127,15 +108,13 @@ router.post('/sync', async (req, res) => {
       } else {
         const newAcc = await prisma.account.create({
           data: {
-            userId,
             simpleFinId: acc.id,
             accountName: acc.name,
             institutionName: acc.org.name,
-            type: 'depository',
+            type: 'depository', // You might want to map this dynamically if possible
             balance: balance,
             currency: acc.currency,
             lastUpdated: balanceDate,
-            // Default config will be used (includeInCharts=true, isLiability=false)
           }
         });
         accountId = newAcc.id;
@@ -143,18 +122,11 @@ router.post('/sync', async (req, res) => {
       }
 
       // Record History
-      // Check if we already have a record for this account on this day (to avoid duplicates if synced multiple times a day)
-      // Or just insert every time? User said "daily sync". 
-      // Let's insert a new record every sync for now, or check if the balance changed?
-      // Simple strategy: Insert if the last history record's balance is different OR if it's been > 24h?
-      // User request: "maintain a time-series balance result".
-      // Let's just insert. We can filter/aggregate later.
-
       await prisma.balanceHistory.create({
         data: {
           accountId: accountId,
           balance: balance,
-          timestamp: new Date() // Record the sync time, or balanceDate? Usually sync time is better for "when we saw this".
+          timestamp: new Date()
         }
       });
     }

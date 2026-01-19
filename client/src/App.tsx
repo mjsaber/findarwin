@@ -1,8 +1,9 @@
 import { BrowserRouter, Routes, Route, Link, useLocation } from 'react-router-dom';
-import { LayoutDashboard, Settings as SettingsIcon, Link as LinkIcon } from 'lucide-react';
+import { LayoutDashboard, Settings as SettingsIcon, Link as LinkIcon, Tags } from 'lucide-react';
 import Integration from './pages/Integration';
 import Dashboard from './pages/Dashboard';
 import SettingsPage from './pages/Settings';
+import Labels from './pages/Labels';
 
 function Layout({ children }: { children: React.ReactNode }) {
   const location = useLocation();
@@ -30,6 +31,10 @@ function Layout({ children }: { children: React.ReactNode }) {
                   <LayoutDashboard className="w-4 h-4 mr-2" />
                   Dashboard
                 </Link>
+                <Link to="/labels" className={getLinkClass('/labels')}>
+                  <Tags className="w-4 h-4 mr-2" />
+                  Labels
+                </Link>
                 <Link to="/integration" className={getLinkClass('/integration')}>
                   <LinkIcon className="w-4 h-4 mr-2" />
                   Integration
@@ -56,6 +61,7 @@ export default function App() {
       <Layout>
         <Routes>
           <Route path="/" element={<Dashboard />} />
+          <Route path="/labels" element={<Labels />} />
           <Route path="/integration" element={<Integration />} />
           <Route path="/settings" element={<SettingsPage />} />
         </Routes>
