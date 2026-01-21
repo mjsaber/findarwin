@@ -106,7 +106,8 @@ router.get('/history', async (req, res) => {
 
       for (const account of label.accounts) {
         for (const historyEntry of account.history) {
-          const key = historyEntry.timestamp.toISOString();
+          // Aggregate by date (day level) instead of exact timestamp
+          const key = historyEntry.timestamp.toISOString().split('T')[0];
           const currentTotal = timestampMap.get(key) || 0;
           timestampMap.set(key, currentTotal + historyEntry.balance);
         }
@@ -226,7 +227,8 @@ router.get('/:id/history', async (req, res) => {
 
     for (const account of label.accounts) {
       for (const historyEntry of account.history) {
-        const key = historyEntry.timestamp.toISOString();
+        // Aggregate by date (day level) instead of exact timestamp
+        const key = historyEntry.timestamp.toISOString().split('T')[0];
         const currentTotal = timestampMap.get(key) || 0;
         timestampMap.set(key, currentTotal + historyEntry.balance);
       }

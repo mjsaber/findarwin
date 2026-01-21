@@ -42,7 +42,7 @@ export default function Integration() {
     try {
       const res = await axios.post(`${API_URL}/simplefin/sync`);
       setSyncStatus(`Successfully synced ${res.data.count} accounts!`);
-      fetchAccounts(); // Refresh list after sync
+      await fetchAccounts();
     } catch (e) {
       console.error(e);
       setSyncStatus('Failed to sync accounts. Check server logs.');
@@ -65,7 +65,7 @@ export default function Integration() {
     try {
       await axios.patch(`${API_URL}/accounts/${id}`, { accountName: editName });
       setEditingId(null);
-      fetchAccounts();
+      await fetchAccounts();
     } catch (e) {
       console.error('Failed to update account name', e);
       alert('Failed to update account name');

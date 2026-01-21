@@ -21,16 +21,14 @@ const CHART_COLORS = [
 ];
 
 export default function LabelTrendChart({ labelName, history }: LabelTrendChartProps) {
-  // Need at least 2 data points to show a trend
-  if (history.length < 2) {
+  // Need at least 1 data point to show the chart
+  if (history.length === 0) {
     return (
       <div className="bg-white p-6 rounded-lg shadow">
         <h3 className="text-lg font-medium mb-4">{labelName}</h3>
         <div className="h-48 flex items-center justify-center bg-gray-50 rounded">
           <p className="text-gray-400 text-sm text-center">
-            {history.length === 0
-              ? 'No accounts assigned to this label'
-              : 'Collecting data... trend will appear after more syncs'}
+            No accounts assigned to this label
           </p>
         </div>
       </div>

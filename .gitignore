@@ -1,2 +1,4 @@
 .trae/
 .cursor/
+.claude/
+server/prisma/dev.db

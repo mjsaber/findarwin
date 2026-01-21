@@ -1,47 +1,42 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
 datasource db {
   provider = "sqlite"
   url      = "file:./dev.db"
 }
 
-generator client {
-  provider = "prisma-client-js"
-}
-
 model Label {
   id        String    @id @default(uuid())
   name      String    @unique
-  accounts  Account[]
   createdAt DateTime  @default(now())
   updatedAt DateTime  @updatedAt
+  accounts  Account[]
 }
 
 model Account {
-  id               String   @id @default(uuid())
-  simpleFinId      String?  // SimpleFIN Account ID
-  institutionName  String?
-  accountName      String?
-  type             String?
-  balance          Float?
-  currency         String?
-  lastUpdated      DateTime?
-
-  // Label relationship
-  labelId          String?
-  label            Label?   @relation(fields: [labelId], references: [id])
-
-  // Relations
-  history          BalanceHistory[]
-
-  createdAt        DateTime @default(now())
-  updatedAt        DateTime @updatedAt
+  id              String           @id @default(uuid())
+  simpleFinId     String?
+  institutionName String?
+  accountName     String?
+  type            String?
+  balance         Float?
+  currency        String?
+  lastUpdated     DateTime?
+  labelId         String?
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+  label           Label?           @relation(fields: [labelId], references: [id])
+  history         BalanceHistory[]
 }
 
 model BalanceHistory {
   id        String   @id @default(uuid())
   accountId String
-  account   Account  @relation(fields: [accountId], references: [id], onDelete: Cascade)
   balance   Float
   timestamp DateTime @default(now())
+  account   Account  @relation(fields: [accountId], references: [id], onDelete: Cascade)
 
   @@index([accountId])
 }

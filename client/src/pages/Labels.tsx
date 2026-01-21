@@ -56,7 +56,7 @@ export default function Labels() {
       setError(null);
       await axios.post(`${API_URL}/labels`, { name: newLabelName.trim() });
       setNewLabelName('');
-      fetchLabels();
+      await fetchLabels();
     } catch (e: any) {
       if (e.response?.status === 409) {
         setError('A label with this name already exists');
@@ -71,7 +71,7 @@ export default function Labels() {
       setError(null);
       await axios.patch(`${API_URL}/labels/${id}`, { name });
       setEditingLabel(null);
-      fetchLabels();
+      await fetchLabels();
     } catch (e: any) {
       if (e.response?.status === 409) {
         setError('A label with this name already exists');
@@ -87,8 +87,8 @@ export default function Labels() {
     try {
       setError(null);
       await axios.delete(`${API_URL}/labels/${id}`);
-      fetchLabels();
-      fetchAccounts(); // Update accounts to reflect unassignment if needed, though labels refresh handles relations
+      await fetchLabels();
+      await fetchAccounts();
     } catch (e) {
       setError('Failed to delete label');
     }
@@ -97,8 +97,8 @@ export default function Labels() {
   const assignLabel = async (accountId: string, labelId: string | null) => {
     try {
       await axios.patch(`${API_URL}/accounts/${accountId}`, { labelId });
-      fetchLabels();
-      fetchAccounts();
+      await fetchLabels();
+      await fetchAccounts();
     } catch (e) {
       console.error('Failed to assign label', e);
     }
