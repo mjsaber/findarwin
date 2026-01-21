@@ -116,3 +116,71 @@ curl -X DELETE http://localhost:3001/labels/<id>
 ```
 
 **Note:** If you get "Cannot POST/GET" errors, the server likely needs to be restarted to pick up new route files.
+
+## Security Rules
+
+**MANDATORY: Check these before every commit.**
+
+### Pre-Commit Security Checklist
+- [ ] No hardcoded secrets (API keys, passwords, tokens)
+- [ ] All user inputs validated (use Zod schemas)
+- [ ] SQL injection prevented (use Prisma parameterized queries)
+- [ ] XSS prevented (React auto-escapes, but verify dangerouslySetInnerHTML)
+- [ ] Error messages don't expose sensitive info
+- [ ] Environment variables used for all secrets
+
+### Secret Management
+```typescript
+// WRONG - Never do this
+const apiKey = "sk-abc123...";
+
+// CORRECT - Always use env vars
+const apiKey = process.env.API_KEY;
+if (!apiKey) throw new Error("API_KEY not configured");
+```
+
+### If Security Issue Found
+1. STOP work immediately
+2. Do NOT commit the vulnerable code
+3. Fix the vulnerability first
+4. Audit related code for similar issues
+
+## Coding Standards
+
+### Core Principles
+1. **Readability First** - Code is read more than written
+2. **KISS** - Keep It Simple, avoid over-engineering
+3. **DRY** - Don't Repeat Yourself
+4. **YAGNI** - Don't build for hypothetical future needs
+
+### TypeScript/React Patterns
+```typescript
+// Descriptive names
+const isUserAuthenticated = true;  // NOT: flag, x, temp
+
+// Verb-noun functions
+function calculateTotalBalance() {}  // NOT: total(), doIt()
+
+// Functional state updates
+setItems(prev => [...prev, newItem]);  // NOT: items.push()
+
+// Early returns to avoid nesting
+if (!user) return null;
+if (!user.isActive) return <Inactive />;
+return <Dashboard user={user} />;
+```
+
+### Code Quality
+- Functions < 50 lines
+- Max 3 levels of nesting
+- No magic numbers (use named constants)
+- No `any` types (use proper typing)
+
+## Custom Commands
+
+Use these slash commands for common tasks:
+
+- `/test` - Run backend tests
+- `/build` - Build and type-check both client and server
+- `/sync` - Trigger SimpleFIN sync manually
+- `/verify` - Run full pre-completion checklist
