@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-Findarwin is a financial aggregator that merges accounts from multiple banks/brokers using SimpleFIN Bridge. It uses a family-based hierarchy (Family → User → Account) to organize financial data.
+Findarwin is a financial aggregator that merges accounts from multiple banks/brokers using SimpleFIN Bridge. It organizes accounts with labels and tracks balance history and transactions.
 
 ## Tech Stack
 
@@ -41,34 +41,32 @@ client/src/
 │   ├── Dashboard.tsx    # View balances grouped by labels
 │   ├── Labels.tsx       # Label management and account assignment
 │   ├── Integration.tsx  # SimpleFIN sync interface
-│   └── Settings.tsx     # Create families and users
+│   └── Transactions.tsx # Transaction list and analysis
 
 server/src/
 ├── app.ts               # Express app setup
 ├── server.ts            # Entry point
 ├── prisma.ts            # Prisma client singleton
 └── routes/
-    ├── family.route.ts     # GET/POST /families, user management
     ├── account.route.ts    # PATCH /accounts/:id (labelId assignment)
     ├── label.route.ts      # CRUD /labels
-    └── simplefin.route.ts  # SimpleFIN sync endpoints
+    ├── simplefin.route.ts  # SimpleFIN sync endpoints
+    └── transaction.route.ts # GET /transactions
 ```
 
 ## Key API Endpoints
 
-- `GET /families` - List families with nested users and accounts
-- `POST /families` - Create family
-- `POST /families/:id/users` - Create user in family
 - `GET /labels` - List all labels with attached accounts
 - `POST /labels` - Create label `{ name }`
 - `PATCH /labels/:id` - Update label `{ name }`
 - `DELETE /labels/:id` - Delete label (unassigns accounts)
 - `PATCH /accounts/:id` - Update account `{ labelId }`
 - `POST /simplefin/sync` - Sync accounts from SimpleFIN
+- `GET /transactions` - List transactions with filtering
 
 ## Database Schema
 
-Core models: Family → User → Account → BalanceHistory, Label → Account
+Core models: Account → BalanceHistory, Account → Transaction, Label → Account
 
 Account organization:
 - `labelId`: Optional reference to Label for grouping accounts (e.g., "Retirement", "Emergency Fund")
@@ -184,3 +182,4 @@ Use these slash commands for common tasks:
 - `/build` - Build and type-check both client and server
 - `/sync` - Trigger SimpleFIN sync manually
 - `/verify` - Run full pre-completion checklist
+- `/deploy` - Run local deploy script (kills existing servers, builds, and starts fresh)
