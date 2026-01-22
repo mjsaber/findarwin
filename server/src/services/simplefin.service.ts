@@ -2,13 +2,34 @@ import axios from 'axios';
 import prisma from '../prisma';
 
 const TWENTY_FOUR_HOURS_MS = 24 * 60 * 60 * 1000;
+const COLD_START_DAYS = 60;
+const INCREMENTAL_DAYS = 7;
 
 export interface SyncResult {
   success: boolean;
   count: number;
   historyRecordsCreated: number;
   historyRecordsSkipped: number;
+  transactionsCreated: number;
+  transactionsUpdated: number;
   error?: string;
+}
+
+interface SimpleFINTransaction {
+  id: string;
+  posted: number;
+  amount: string;
+  description: string;
+}
+
+interface SimpleFINAccount {
+  id: string;
+  name: string;
+  balance: string;
+  'balance-date': number;
+  currency: string;
+  org: { name: string };
+  transactions?: SimpleFINTransaction[];
 }
 
 export async function syncAccounts(): Promise<SyncResult> {
@@ -20,12 +41,17 @@ export async function syncAccounts(): Promise<SyncResult> {
       count: 0,
       historyRecordsCreated: 0,
       historyRecordsSkipped: 0,
+      transactionsCreated: 0,
+      transactionsUpdated: 0,
       error: 'Server not configured with SimpleFIN ACCESS_URL',
     };
   }
 
   try {
-    // Build fetch URL
+    // Determine date range for transactions
+    const { startDate, endDate } = await calculateDateRange();
+
+    // Build fetch URL with date range
     let fetchUrl = accessUrl;
     if (!fetchUrl.endsWith('/accounts')) {
       if (fetchUrl.endsWith('/')) {
@@ -34,14 +60,22 @@ export async function syncAccounts(): Promise<SyncResult> {
       fetchUrl += '/accounts';
     }
 
+    // Add date range params for transactions
+    const startTimestamp = Math.floor(startDate.getTime() / 1000);
+    const endTimestamp = Math.floor(endDate.getTime() / 1000);
+    fetchUrl += `?start-date=${startTimestamp}&end-date=${endTimestamp}`;
+
     console.log('[SimpleFIN] Fetching accounts from:', fetchUrl.replace(/:[^:]*@/, ':***@'));
+    console.log(`[SimpleFIN] Date range: ${startDate.toISOString()} to ${endDate.toISOString()}`);
 
     const response = await axios.get(fetchUrl);
     const data = response.data;
-    const accounts = data.accounts;
+    const accounts: SimpleFINAccount[] = data.accounts;
 
     let historyRecordsCreated = 0;
     let historyRecordsSkipped = 0;
+    let transactionsCreated = 0;
+    let transactionsUpdated = 0;
     const syncedAccounts = [];
 
     for (const acc of accounts) {
@@ -97,10 +131,19 @@ export async function syncAccounts(): Promise<SyncResult> {
       } else {
         historyRecordsSkipped++;
       }
+
+      // Sync transactions
+      if (acc.transactions && acc.transactions.length > 0) {
+        const txnResult = await syncTransactions(accountId, acc.transactions);
+        transactionsCreated += txnResult.created;
+        transactionsUpdated += txnResult.updated;
+      }
     }
 
     console.log(
-      `[SimpleFIN] Sync complete: ${syncedAccounts.length} accounts, ${historyRecordsCreated} history records created, ${historyRecordsSkipped} skipped (within 24h)`
+      `[SimpleFIN] Sync complete: ${syncedAccounts.length} accounts, ` +
+        `${historyRecordsCreated} history created, ${historyRecordsSkipped} history skipped, ` +
+        `${transactionsCreated} transactions created, ${transactionsUpdated} transactions updated`
     );
 
     return {
@@ -108,6 +151,8 @@ export async function syncAccounts(): Promise<SyncResult> {
       count: syncedAccounts.length,
       historyRecordsCreated,
       historyRecordsSkipped,
+      transactionsCreated,
+      transactionsUpdated,
     };
   } catch (error) {
     console.error('[SimpleFIN] Sync Error:', error);
@@ -116,9 +161,76 @@ export async function syncAccounts(): Promise<SyncResult> {
       count: 0,
       historyRecordsCreated: 0,
       historyRecordsSkipped: 0,
+      transactionsCreated: 0,
+      transactionsUpdated: 0,
       error: 'Failed to sync with SimpleFIN',
     };
   }
+}
+
+async function calculateDateRange(): Promise<{ startDate: Date; endDate: Date }> {
+  const endDate = new Date();
+
+  // Check if we have any transactions (cold start vs incremental)
+  const transactionCount = await prisma.transaction.count();
+
+  let daysBack: number;
+  if (transactionCount === 0) {
+    // Cold start - fetch maximum history
+    daysBack = COLD_START_DAYS;
+    console.log('[SimpleFIN] Cold start detected, fetching last 60 days');
+  } else {
+    // Incremental - fetch with overlap window
+    daysBack = INCREMENTAL_DAYS;
+    console.log('[SimpleFIN] Incremental sync, fetching last 7 days');
+  }
+
+  const startDate = new Date(endDate.getTime() - daysBack * 24 * 60 * 60 * 1000);
+
+  return { startDate, endDate };
+}
+
+async function syncTransactions(
+  accountId: string,
+  transactions: SimpleFINTransaction[]
+): Promise<{ created: number; updated: number }> {
+  let created = 0;
+  let updated = 0;
+
+  for (const txn of transactions) {
+    const amount = parseFloat(txn.amount);
+    const postedAt = new Date(txn.posted * 1000);
+
+    // Use upsert for deduplication
+    const result = await prisma.transaction.upsert({
+      where: { simpleFinId: txn.id },
+      create: {
+        simpleFinId: txn.id,
+        accountId: accountId,
+        amount: amount,
+        description: txn.description,
+        postedAt: postedAt,
+      },
+      update: {
+        // Update in case description or amount changed
+        amount: amount,
+        description: txn.description,
+      },
+    });
+
+    // Check if this was a create or update by comparing timestamps
+    const isNew =
+      result.createdAt.getTime() === result.updatedAt.getTime() ||
+      result.updatedAt.getTime() - result.createdAt.getTime() < 1000;
+
+    if (isNew) {
+      created++;
+    } else {
+      updated++;
+    }
+  }
+
+  return { created, updated };
 }
 
 async function shouldRecordHistory(accountId: string): Promise<boolean> {

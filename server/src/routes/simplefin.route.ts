@@ -37,6 +37,8 @@ router.post('/sync', async (req, res) => {
     count: result.count,
     historyRecordsCreated: result.historyRecordsCreated,
     historyRecordsSkipped: result.historyRecordsSkipped,
+    transactionsCreated: result.transactionsCreated,
+    transactionsUpdated: result.transactionsUpdated,
   });
 });
 
