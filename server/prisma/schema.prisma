@@ -56,3 +56,14 @@ model BalanceHistory {
 
   @@index([accountId])
 }
+
+model SyncLog {
+  id                    String   @id @default(uuid())
+  success               Boolean
+  accountsUpdated       Int?
+  historyRecordsCreated Int?
+  transactionsCreated   Int?
+  error                 String?
+  trigger               String   // "startup" | "scheduled" | "manual"
+  createdAt             DateTime @default(now())
+}

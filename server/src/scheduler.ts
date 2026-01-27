@@ -1,11 +1,23 @@
-import cron from 'node-cron';
 import { syncAccounts } from './services/simplefin.service';
+import prisma from './prisma';
 
 export function initScheduler(): void {
   // Run sync on server startup
   console.log('[Scheduler] Running startup sync...');
   syncAccounts()
-    .then((result) => {
+    .then(async (result) => {
+      // Log to SyncLog
+      await prisma.syncLog.create({
+        data: {
+          success: result.success,
+          accountsUpdated: result.count,
+          historyRecordsCreated: result.historyRecordsCreated,
+          transactionsCreated: result.transactionsCreated,
+          error: result.error,
+          trigger: 'startup',
+        },
+      });
+
       if (result.success) {
         console.log(
           `[Scheduler] Startup sync complete: ${result.count} accounts, ${result.historyRecordsCreated} history records created`
@@ -14,26 +26,14 @@ export function initScheduler(): void {
         console.error('[Scheduler] Startup sync failed:', result.error);
       }
     })
-    .catch((err) => {
+    .catch(async (err) => {
       console.error('[Scheduler] Startup sync error:', err);
+      await prisma.syncLog.create({
+        data: {
+          success: false,
+          error: err instanceof Error ? err.message : 'Unknown error',
+          trigger: 'startup',
+        },
+      });
     });
-
-  // Schedule daily sync at 2:00 AM
-  cron.schedule('0 2 * * *', async () => {
-    console.log('[Scheduler] Running scheduled daily sync...');
-    try {
-      const result = await syncAccounts();
-      if (result.success) {
-        console.log(
-          `[Scheduler] Daily sync complete: ${result.count} accounts, ${result.historyRecordsCreated} history records created`
-        );
-      } else {
-        console.error('[Scheduler] Daily sync failed:', result.error);
-      }
-    } catch (err) {
-      console.error('[Scheduler] Daily sync error:', err);
-    }
-  });
-
-  console.log('[Scheduler] Scheduled daily sync at 2:00 AM');
 }
