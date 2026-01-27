@@ -6,24 +6,20 @@
     <string>com.findarwin.server</string>
     <key>ProgramArguments</key>
     <array>
-        <string>/usr/local/bin/npx</string>
-        <string>tsx</string>
-        <string>src/server.ts</string>
+        <string>/Users/jun/code/findarwin/scripts/start-server.sh</string>
     </array>
-    <key>WorkingDirectory</key>
-    <string>/Users/jun/code/findarwin/server</string>
     <key>RunAtLoad</key>
     <true/>
     <key>KeepAlive</key>
-    <true/>
+    <dict>
+        <key>SuccessfulExit</key>
+        <false/>
+    </dict>
+    <key>ThrottleInterval</key>
+    <integer>60</integer>
     <key>StandardOutPath</key>
     <string>/Users/jun/code/findarwin/server/logs/server.log</string>
     <key>StandardErrorPath</key>
     <string>/Users/jun/code/findarwin/server/logs/server.error.log</string>
-    <key>EnvironmentVariables</key>
-    <dict>
-        <key>PATH</key>
-        <string>/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
-    </dict>
 </dict>
 </plist>
