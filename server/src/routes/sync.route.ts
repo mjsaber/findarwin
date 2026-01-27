@@ -1,13 +1,30 @@
 import { Router } from 'express';
 import { syncAccounts } from '../services/simplefin.service';
+import { shouldSkipSync } from '../scheduler';
 import prisma from '../prisma';
 
 const router = Router();
 
 router.post('/', async (req, res) => {
   const trigger = (req.query.trigger as string) || 'manual';
+  const force = req.query.force === 'true';
 
-  console.log(`[Sync] Triggered by: ${trigger}`);
+  console.log(`[Sync] Triggered by: ${trigger}, force: ${force}`);
+
+  // Check rate limiting unless force=true
+  if (!force) {
+    const { skip, reason } = await shouldSkipSync();
+    if (skip) {
+      console.log(`[Sync] Skipped: ${reason}`);
+      res.status(429).json({
+        success: false,
+        error: reason,
+        skipped: true,
+        timestamp: new Date().toISOString(),
+      });
+      return;
+    }
+  }
 
   try {
     const result = await syncAccounts();
@@ -69,6 +86,31 @@ router.get('/history', async (req, res) => {
   });
 
   res.json(logs);
+});
+
+// GET endpoint to check rate limit status
+router.get('/status', async (req, res) => {
+  const { skip, reason } = await shouldSkipSync();
+
+  const lastSync = await prisma.syncLog.findFirst({
+    orderBy: { createdAt: 'desc' },
+  });
+
+  const oneHourAgo = new Date(Date.now() - 60 * 60 * 1000);
+  const recentFailures = await prisma.syncLog.count({
+    where: {
+      success: false,
+      createdAt: { gte: oneHourAgo },
+    },
+  });
+
+  res.json({
+    canSync: !skip,
+    reason: skip ? reason : 'Ready to sync',
+    lastSync: lastSync?.createdAt,
+    lastSyncSuccess: lastSync?.success,
+    recentFailuresInLastHour: recentFailures,
+  });
 });
 
 export default router;
