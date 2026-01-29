@@ -5,6 +5,7 @@ import accountRoutes from './routes/account.route';
 import labelRoutes from './routes/label.route';
 import transactionRoutes from './routes/transaction.route';
 import syncRoutes from './routes/sync.route';
+import analysisRoutes from './routes/analysis.route';
 
 const app = express();
 
@@ -16,6 +17,7 @@ app.use('/accounts', accountRoutes);
 app.use('/labels', labelRoutes);
 app.use('/transactions', transactionRoutes);
 app.use('/api/sync', syncRoutes);
+app.use('/api/analysis', analysisRoutes);
 
 app.get('/health', (req, res) => {
   res.status(200).json({ status: 'ok' });
