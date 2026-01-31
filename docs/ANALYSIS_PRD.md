@@ -281,36 +281,60 @@ Response:
 
 ## Implementation Phases
 
-### Phase 1: API Layer (stub responses)
-- [ ] Create `/api/analysis/categorize` endpoint (return mock data)
-- [ ] Create `/api/analysis/detect-recurring` endpoint (return mock data)
-- [ ] Create `/api/analysis/detect-suspicious` endpoint (return mock data)
-- [ ] Add basic tests
+### V1: Heuristic-Based Analysis (COMPLETED)
 
-### Phase 2: UI
-- [ ] Create Analysis page with three tabs
-- [ ] Implement Categories tab UI
-- [ ] Implement Recurring tab UI
-- [ ] Implement Suspicious tab UI
-- [ ] Connect to API endpoints
+#### Phase 1: API Layer with Local Heuristics
+- [x] Create `/api/analysis/categorize` endpoint
+- [x] Create `/api/analysis/detect-recurring` endpoint
+- [x] Create `/api/analysis/detect-suspicious` endpoint
+- [x] Implement keyword-based categorization
+- [x] Implement pattern-based recurring detection
+- [x] Implement statistical suspicious detection
 
-### Phase 3: AI Logic - Categories
+#### Phase 2: UI
+- [x] Create Analysis page with three tabs
+- [x] Implement Categories tab UI (pie/bar charts, transaction list)
+- [x] Implement Recurring tab UI (summary cards, expandable list)
+- [x] Implement Suspicious tab UI (severity badges, reason display)
+- [x] Connect to API endpoints
+
+#### V1 Heuristics Implemented:
+
+**Categorization:**
+- Keyword matching on transaction descriptions
+- Maps common merchants to categories (e.g., "WHOLE FOODS" → Groceries)
+
+**Recurring Detection:**
+- Groups transactions by normalized merchant name
+- Filters for similar amounts (within 10% variance)
+- Calculates frequency from transaction gaps (<10d=weekly, <20d=biweekly, <45d=monthly, etc.)
+- Predicts next payment date
+
+**Suspicious Detection:**
+- Unusual amount: Flags transactions >2 std dev AND >2x average for merchant
+- New merchant: Flags first-time merchants (low severity)
+- Duplicate: Flags same amount on same day (medium severity)
+
+---
+
+### V2: AI-Powered Analysis (PLANNED)
+
+#### Phase 3: AI Logic - Categories
 - [ ] Integrate Claude API for categorization
 - [ ] Design prompt for transaction categorization
 - [ ] Batch processing for efficiency
 - [ ] Handle rate limits / errors
+- [ ] Fall back to heuristics on API failure
 
-### Phase 4: AI Logic - Recurring
-- [ ] Pattern detection algorithm
-- [ ] Frequency analysis (daily, weekly, monthly, etc.)
-- [ ] Merchant name normalization
-- [ ] Next payment prediction
+#### Phase 4: AI Logic - Recurring (Enhancement)
+- [ ] Use AI to improve merchant name normalization
+- [ ] Detect subscription price changes
+- [ ] Identify trial-to-paid conversions
 
-### Phase 5: AI Logic - Suspicious
-- [ ] Unusual amount detection (statistical outliers)
-- [ ] New merchant detection
-- [ ] Duplicate detection
-- [ ] Pattern anomaly detection
+#### Phase 5: AI Logic - Suspicious (Enhancement)
+- [ ] Use AI for context-aware anomaly detection
+- [ ] Detect unusual spending patterns over time
+- [ ] Identify potential fraud patterns
 
 ## Technical Notes
 
@@ -354,7 +378,7 @@ Transactions:
 ...
 ```
 
-## Out of Scope (v2)
+## Out of Scope (Future)
 
 - User-defined custom categories
 - Category editing/override persistence
