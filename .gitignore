@@ -2,3 +2,4 @@
 .cursor/
 .claude/
 *.db
+server/logs/
