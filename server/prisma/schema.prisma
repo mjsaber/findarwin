@@ -33,18 +33,22 @@ model Account {
 }
 
 model Transaction {
-  id          String   @id @default(uuid())
-  accountId   String
-  simpleFinId String   @unique
-  amount      Float
-  description String
-  postedAt    DateTime
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
-  account     Account  @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  id            String    @id @default(uuid())
+  accountId     String
+  simpleFinId   String    @unique
+  amount        Float
+  description   String
+  postedAt      DateTime
+  category      String?   // AI-assigned category
+  categoryConf  Float?    // Confidence score (0-1)
+  categorizedAt DateTime? // When AI categorized
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+  account       Account   @relation(fields: [accountId], references: [id], onDelete: Cascade)
 
   @@index([accountId])
   @@index([postedAt])
+  @@index([category])
 }
 
 model BalanceHistory {

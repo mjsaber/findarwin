@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import prisma from '../prisma';
+import { isAIEnabled, batchCategorizeTransactions } from '../services/ai.service';
 
 const router = Router();
 
@@ -89,17 +90,79 @@ router.post('/categorize', async (req, res) => {
       take: 500, // Limit for performance
     });
 
-    // TODO: Replace with actual AI categorization
-    // For now, return stub with mock categories
-    const categorizedTransactions = transactions.map((txn) => ({
-      id: txn.id,
-      description: txn.description,
-      amount: txn.amount,
-      postedAt: txn.postedAt,
-      accountName: txn.account.accountName,
-      category: mockCategorize(txn.description, txn.amount) as Category,
-      confidence: 0.85 + Math.random() * 0.1, // Mock confidence 0.85-0.95
-    }));
+    // Separate transactions with cached AI categories from those needing categorization
+    const needsCategorization = transactions.filter((t) => !t.category);
+    const alreadyCategorized = transactions.filter((t) => t.category);
+
+    // Try AI categorization for uncategorized transactions
+    let aiResults = new Map<string, { category: string; confidence: number }>();
+    let usedAI = false;
+
+    if (isAIEnabled() && needsCategorization.length > 0) {
+      console.log(`[Analysis] Using AI to categorize ${needsCategorization.length} transactions`);
+      aiResults = await batchCategorizeTransactions(
+        needsCategorization.map((t) => ({
+          id: t.id,
+          description: t.description,
+          amount: t.amount,
+        }))
+      );
+      usedAI = aiResults.size > 0;
+
+      // Cache AI results in database (fire and forget)
+      if (usedAI) {
+        const updates = Array.from(aiResults.entries()).map(([id, result]) =>
+          prisma.transaction.update({
+            where: { id },
+            data: {
+              category: result.category,
+              categoryConf: result.confidence,
+              categorizedAt: new Date(),
+            },
+          })
+        );
+        Promise.all(updates).catch((err) =>
+          console.error('[Analysis] Failed to cache AI categories:', err)
+        );
+      }
+    }
+
+    // Build categorized transactions list
+    const categorizedTransactions = transactions.map((txn) => {
+      // Priority: 1) Cached AI category, 2) New AI result, 3) Heuristic fallback
+      let category: Category;
+      let confidence: number;
+      let source: 'ai' | 'heuristic';
+
+      if (txn.category) {
+        // Use cached AI category
+        category = txn.category as Category;
+        confidence = txn.categoryConf ?? 0.9;
+        source = 'ai';
+      } else if (aiResults.has(txn.id)) {
+        // Use new AI result
+        const result = aiResults.get(txn.id)!;
+        category = result.category as Category;
+        confidence = result.confidence;
+        source = 'ai';
+      } else {
+        // Fall back to heuristics
+        category = mockCategorize(txn.description, txn.amount) as Category;
+        confidence = 0.7;
+        source = 'heuristic';
+      }
+
+      return {
+        id: txn.id,
+        description: txn.description,
+        amount: txn.amount,
+        postedAt: txn.postedAt,
+        accountName: txn.account.accountName,
+        category,
+        confidence,
+        source,
+      };
+    });
 
     // Calculate summary by category
     const byCategory = CATEGORIES.map((category) => {
@@ -115,11 +178,20 @@ router.post('/categorize', async (req, res) => {
       (t) => t.category === 'Other'
     ).length;
 
+    // Count by source
+    const aiCount = categorizedTransactions.filter((t) => t.source === 'ai').length;
+    const heuristicCount = categorizedTransactions.filter((t) => t.source === 'heuristic').length;
+
     res.json({
       transactions: categorizedTransactions,
       summary: {
         byCategory,
         uncategorized,
+      },
+      meta: {
+        aiEnabled: isAIEnabled(),
+        aiCategorized: aiCount,
+        heuristicCategorized: heuristicCount,
       },
     });
   } catch (error) {
