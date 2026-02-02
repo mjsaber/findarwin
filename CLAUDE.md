@@ -38,7 +38,7 @@ npm run lint             # Run ESLint
 client/src/
 ├── App.tsx              # Main app with routing and layout
 ├── pages/
-│   ├── Dashboard.tsx    # View balances grouped by labels
+│   ├── Dashboard.tsx    # Grouped balances with label selector (excludes "mortgage" by default)
 │   ├── Labels.tsx       # Label management and account assignment
 │   ├── Integration.tsx  # SimpleFIN sync interface
 │   └── Transactions.tsx # Transaction list and analysis
@@ -46,10 +46,10 @@ client/src/
 server/src/
 ├── app.ts               # Express app setup
 ├── server.ts            # Entry point
-├── prisma.ts            # Prisma client singleton
+├── prisma.ts            # Prisma client (lazy init with explicit datasource for test isolation)
 └── routes/
     ├── account.route.ts    # PATCH /accounts/:id (labelId assignment)
-    ├── label.route.ts      # CRUD /labels
+    ├── label.route.ts      # CRUD /labels + history endpoints
     ├── simplefin.route.ts  # SimpleFIN sync endpoints
     └── transaction.route.ts # GET /transactions
 ```
@@ -60,6 +60,8 @@ server/src/
 - `POST /labels` - Create label `{ name }`
 - `PATCH /labels/:id` - Update label `{ name }`
 - `DELETE /labels/:id` - Delete label (unassigns accounts)
+- `GET /labels/history` - Get balance history for all labels
+- `POST /labels/history/grouped` - Get aggregated history for selected labels `{ labelIds: string[] }`
 - `PATCH /accounts/:id` - Update account `{ labelId }`
 - `POST /simplefin/sync` - Sync accounts from SimpleFIN
 - `GET /transactions` - List transactions with filtering
@@ -74,7 +76,7 @@ Account organization:
 ## Environment Variables (server/.env)
 
 ```
-DATABASE_URL="file:./dev.db"
+DATABASE_URL="file:./prod.db"
 PORT=3001
 ACCESS_URL=https://username:password@beta-bridge.simplefin.org/simplefin
 ```
@@ -82,6 +84,9 @@ ACCESS_URL=https://username:password@beta-bridge.simplefin.org/simplefin
 ## Testing Patterns
 
 - Tests use Supertest to make HTTP requests against the Express app
+- **Test database isolation**: Tests run against `prisma/test.db`, not `prod.db`
+  - Configured via `vitest.setup.ts` and `vitest.config.ts`
+  - Prisma client uses lazy initialization with explicit datasource URL
 - Database cleanup in beforeAll/afterAll hooks
 - Test files colocated with routes: `*.route.test.ts`
 
