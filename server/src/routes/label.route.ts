@@ -189,6 +189,66 @@ router.delete('/:id', async (req, res) => {
   }
 });
 
+// POST /labels/history/grouped - Get aggregated balance history for multiple labels
+router.post('/history/grouped', async (req, res) => {
+  const { labelIds } = req.body;
+
+  if (!Array.isArray(labelIds)) {
+    return res.status(400).json({ error: 'labelIds must be an array' });
+  }
+
+  try {
+    const { startDate, endDate } = req.query;
+
+    // Build date filter
+    const dateFilter: { gte?: Date; lte?: Date } = {};
+    if (startDate && typeof startDate === 'string') {
+      dateFilter.gte = new Date(startDate);
+    }
+    if (endDate && typeof endDate === 'string') {
+      dateFilter.lte = new Date(endDate);
+    }
+
+    // Get all accounts for the selected labels with their balance history
+    const accounts = await prisma.account.findMany({
+      where: {
+        labelId: { in: labelIds },
+      },
+      include: {
+        history: {
+          where: Object.keys(dateFilter).length > 0 ? { timestamp: dateFilter } : undefined,
+          orderBy: { timestamp: 'asc' },
+        },
+      },
+    });
+
+    // Aggregate balance history - sum balances at each date
+    const timestampMap = new Map<string, number>();
+
+    for (const account of accounts) {
+      for (const historyEntry of account.history) {
+        // Aggregate by date (day level)
+        const key = historyEntry.timestamp.toISOString().split('T')[0];
+        const currentTotal = timestampMap.get(key) || 0;
+        timestampMap.set(key, currentTotal + historyEntry.balance);
+      }
+    }
+
+    // Convert to sorted array
+    const history = Array.from(timestampMap.entries())
+      .map(([timestamp, totalBalance]) => ({
+        timestamp,
+        totalBalance,
+      }))
+      .sort((a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime());
+
+    res.json({ history });
+  } catch (error: any) {
+    console.error('Failed to fetch grouped label history:', error);
+    res.status(500).json({ error: 'Failed to fetch grouped label history' });
+  }
+});
+
 // GET /labels/:id/history - Get aggregated balance history for a specific label
 router.get('/:id/history', async (req, res) => {
   const { id } = req.params;

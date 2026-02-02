@@ -3,3 +3,7 @@ node_modules
 .env
 
 /src/generated/prisma
+
+# Databases
+prisma/prod.db
+prisma/test.db
