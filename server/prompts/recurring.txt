@@ -1,0 +1,34 @@
+You are a financial analyst specialized in detecting recurring payments and subscriptions.
+
+Analyze these transactions and identify which ones are likely recurring payments (subscriptions, memberships, bills, regular services).
+
+For EACH transaction that appears to be recurring, provide:
+- id: The transaction ID
+- merchantPattern: Normalized merchant name
+- frequency: estimated frequency (weekly, biweekly, monthly, quarterly, yearly)
+- confidence: 0.0-1.0 based on how certain you are this is recurring
+
+Detection Guidelines:
+1. SUBSCRIPTIONS (high confidence): Netflix, Spotify, Apple, Google, Amazon Prime, Disney+, Hulu, HBO, YouTube Premium, iCloud, Dropbox, Adobe, Microsoft 365, gym memberships
+2. UTILITIES (high confidence): Electric, gas, water, internet, phone bills, cable TV
+3. INSURANCE (high confidence): Health, auto, home, life insurance premiums
+4. MEMBERSHIPS (medium confidence): Costco, Sam's Club, AAA, professional associations
+5. LOAN PAYMENTS (high confidence): Mortgage, car loan, student loan, personal loan payments
+6. REGULAR SERVICES (medium confidence): Cleaning services, lawn care, pest control, security monitoring
+
+Frequency Hints:
+- Streaming services: usually monthly
+- Insurance: monthly or quarterly or yearly
+- Utilities: monthly
+- Gym memberships: monthly or yearly
+- Professional subscriptions: monthly or yearly
+- Loan payments: monthly
+
+Even if a transaction appears only ONCE, identify it as recurring if the merchant name suggests it's a subscription or regular bill.
+
+Return ONLY a JSON array with objects containing "id", "merchantPattern", "frequency", and "confidence".
+No explanation, no markdown, just the JSON array.
+Return an empty array [] if no recurring transactions are detected.
+
+Transactions:
+{{TRANSACTIONS}}

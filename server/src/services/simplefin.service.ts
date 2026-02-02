@@ -51,8 +51,16 @@ export async function syncAccounts(): Promise<SyncResult> {
     // Determine date range for transactions
     const { startDate, endDate } = await calculateDateRange();
 
-    // Build fetch URL with date range
-    let fetchUrl = accessUrl;
+    // Parse the access URL to extract credentials and build clean URL
+    const urlObj = new URL(accessUrl);
+    const username = urlObj.username;
+    const password = urlObj.password;
+
+    // Build clean URL without credentials (to avoid redirect stripping)
+    urlObj.username = '';
+    urlObj.password = '';
+    let fetchUrl = urlObj.toString();
+
     if (!fetchUrl.endsWith('/accounts')) {
       if (fetchUrl.endsWith('/')) {
         fetchUrl = fetchUrl.slice(0, -1);
@@ -65,10 +73,16 @@ export async function syncAccounts(): Promise<SyncResult> {
     const endTimestamp = Math.floor(endDate.getTime() / 1000);
     fetchUrl += `?start-date=${startTimestamp}&end-date=${endTimestamp}`;
 
-    console.log('[SimpleFIN] Fetching accounts from:', fetchUrl.replace(/:[^:]*@/, ':***@'));
+    console.log('[SimpleFIN] Fetching accounts from:', fetchUrl);
     console.log(`[SimpleFIN] Date range: ${startDate.toISOString()} to ${endDate.toISOString()}`);
 
-    const response = await axios.get(fetchUrl);
+    // Use explicit Authorization header to survive redirects
+    const auth = Buffer.from(`${username}:${password}`).toString('base64');
+    const response = await axios.get(fetchUrl, {
+      headers: {
+        Authorization: `Basic ${auth}`,
+      },
+    });
     const data = response.data;
     const accounts: SimpleFINAccount[] = data.accounts;
 

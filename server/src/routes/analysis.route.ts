@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import prisma from '../prisma';
-import { isAIEnabled, batchCategorizeTransactions } from '../services/ai.service';
+import { isAIEnabled, batchCategorizeTransactions, batchDetectRecurring } from '../services/ai.service';
 
 const router = Router();
 
@@ -24,19 +24,40 @@ type Category = (typeof CATEGORIES)[number];
 
 interface CategorizeRequest {
   accountIds?: string[];
+  labelIds?: string[];
   startDate?: string;
   endDate?: string;
 }
 
 interface RecurringRequest {
   accountIds?: string[];
+  labelIds?: string[];
   minOccurrences?: number;
+  startDate?: string;
+  endDate?: string;
 }
 
 interface SuspiciousRequest {
   accountIds?: string[];
+  labelIds?: string[];
   startDate?: string;
   endDate?: string;
+}
+
+/**
+ * Helper to get account IDs for given label IDs
+ */
+async function getAccountIdsForLabels(labelIds: string[]): Promise<string[]> {
+  if (!labelIds || labelIds.length === 0) {
+    return [];
+  }
+
+  const accounts = await prisma.account.findMany({
+    where: { labelId: { in: labelIds } },
+    select: { id: true },
+  });
+
+  return accounts.map((a) => a.id);
 }
 
 interface SuspiciousReason {
@@ -62,14 +83,23 @@ interface SuspiciousResult {
  * Analyze and categorize transactions
  */
 router.post('/categorize', async (req, res) => {
-  const { accountIds, startDate, endDate } = req.body as CategorizeRequest;
+  const { accountIds, labelIds, startDate, endDate } = req.body as CategorizeRequest;
 
   try {
     // Build query filters
     const where: any = {};
 
-    if (accountIds && accountIds.length > 0) {
-      where.accountId = { in: accountIds };
+    // Handle label-based filtering
+    let effectiveAccountIds = accountIds || [];
+    if (labelIds && labelIds.length > 0) {
+      const labelAccountIds = await getAccountIdsForLabels(labelIds);
+      effectiveAccountIds = effectiveAccountIds.length > 0
+        ? effectiveAccountIds.filter((id) => labelAccountIds.includes(id))
+        : labelAccountIds;
+    }
+
+    if (effectiveAccountIds.length > 0) {
+      where.accountId = { in: effectiveAccountIds };
     }
 
     if (startDate || endDate) {
@@ -205,14 +235,30 @@ router.post('/categorize', async (req, res) => {
  * Detect recurring payment patterns
  */
 router.post('/detect-recurring', async (req, res) => {
-  const { accountIds, minOccurrences = 2 } = req.body as RecurringRequest;
+  const { accountIds, labelIds, minOccurrences = 2, startDate, endDate } = req.body as RecurringRequest;
 
   try {
     // Build query filters
     const where: any = {};
 
-    if (accountIds && accountIds.length > 0) {
-      where.accountId = { in: accountIds };
+    // Handle label-based filtering
+    let effectiveAccountIds = accountIds || [];
+    if (labelIds && labelIds.length > 0) {
+      const labelAccountIds = await getAccountIdsForLabels(labelIds);
+      effectiveAccountIds = effectiveAccountIds.length > 0
+        ? effectiveAccountIds.filter((id) => labelAccountIds.includes(id))
+        : labelAccountIds;
+    }
+
+    if (effectiveAccountIds.length > 0) {
+      where.accountId = { in: effectiveAccountIds };
+    }
+
+    // Date filtering
+    if (startDate || endDate) {
+      where.postedAt = {};
+      if (startDate) where.postedAt.gte = new Date(startDate);
+      if (endDate) where.postedAt.lte = new Date(endDate);
     }
 
     // Fetch all transactions for pattern analysis
@@ -226,9 +272,93 @@ router.post('/detect-recurring', async (req, res) => {
       orderBy: { postedAt: 'desc' },
     });
 
-    // TODO: Replace with actual recurring detection logic
-    // For now, return stub with mock recurring patterns
-    const recurring = detectRecurringPatterns(transactions, minOccurrences);
+    // Rule-based detection (finds patterns with multiple occurrences)
+    const ruleBasedRecurring = detectRecurringPatterns(transactions, minOccurrences);
+    const ruleBasedIds = new Set(ruleBasedRecurring.flatMap((r) => r.transactions.map((t: any) => t.id)));
+
+    // AI-based detection (can detect single-occurrence subscriptions)
+    let aiRecurring: any[] = [];
+    let usedAI = false;
+
+    if (isAIEnabled()) {
+      // Only send transactions not already detected by rules
+      const uncheckedTransactions = transactions.filter((t) => !ruleBasedIds.has(t.id));
+
+      if (uncheckedTransactions.length > 0) {
+        console.log(`[Analysis] Using AI to detect recurring in ${uncheckedTransactions.length} transactions`);
+        const aiResults = await batchDetectRecurring(
+          uncheckedTransactions.map((t) => ({
+            id: t.id,
+            description: t.description,
+            amount: t.amount,
+          }))
+        );
+
+        usedAI = aiResults.size > 0;
+
+        // Group AI results by merchant pattern
+        const merchantGroups = new Map<string, any[]>();
+        for (const [txnId, result] of aiResults) {
+          const txn = transactions.find((t) => t.id === txnId);
+          if (!txn) continue;
+
+          const key = result.merchantPattern;
+          if (!merchantGroups.has(key)) {
+            merchantGroups.set(key, []);
+          }
+          merchantGroups.get(key)!.push({
+            txn,
+            ...result,
+          });
+        }
+
+        // Convert to recurring format
+        for (const [merchantPattern, items] of merchantGroups) {
+          const amounts = items.map((i) => Math.abs(i.txn.amount));
+          const avgAmount = amounts.reduce((a, b) => a + b, 0) / amounts.length;
+          const dates = items.map((i) => new Date(i.txn.postedAt).getTime()).sort();
+          const lastDate = new Date(Math.max(...dates));
+
+          // Estimate next date based on frequency
+          const frequencyDays: Record<string, number> = {
+            weekly: 7,
+            biweekly: 14,
+            monthly: 30,
+            quarterly: 90,
+            yearly: 365,
+          };
+          const avgGap = frequencyDays[items[0].frequency] || 30;
+          const nextExpected = new Date(lastDate.getTime() + avgGap * 24 * 60 * 60 * 1000);
+
+          aiRecurring.push({
+            id: `ai-recurring-${merchantPattern.replace(/\s+/g, '-').toLowerCase()}`,
+            merchantPattern,
+            frequency: items[0].frequency,
+            averageAmount: -avgAmount,
+            lastDate: lastDate.toISOString().split('T')[0],
+            nextExpected: nextExpected.toISOString().split('T')[0],
+            occurrences: items.length,
+            transactions: items.slice(0, 5).map((i) => ({
+              id: i.txn.id,
+              description: i.txn.description,
+              amount: i.txn.amount,
+              postedAt: i.txn.postedAt,
+              accountName: i.txn.account?.accountName,
+            })),
+            confidence: items[0].confidence,
+            source: 'ai',
+          });
+        }
+      }
+    }
+
+    // Mark rule-based results
+    const ruleBasedWithSource = ruleBasedRecurring.map((r) => ({ ...r, source: 'rules' }));
+
+    // Combine and sort by amount
+    const recurring = [...ruleBasedWithSource, ...aiRecurring].sort(
+      (a, b) => Math.abs(b.averageAmount) - Math.abs(a.averageAmount)
+    );
 
     // Calculate summary
     const monthlyTotal = recurring
@@ -242,6 +372,11 @@ router.post('/detect-recurring', async (req, res) => {
         monthlyTotal: -monthlyTotal,
         yearlyProjected: -monthlyTotal * 12,
       },
+      meta: {
+        aiEnabled: isAIEnabled(),
+        aiDetected: aiRecurring.length,
+        rulesDetected: ruleBasedRecurring.length,
+      },
     });
   } catch (error) {
     console.error('[Analysis] Recurring detection error:', error);
@@ -254,14 +389,23 @@ router.post('/detect-recurring', async (req, res) => {
  * Flag potentially suspicious transactions
  */
 router.post('/detect-suspicious', async (req, res) => {
-  const { accountIds, startDate, endDate } = req.body as SuspiciousRequest;
+  const { accountIds, labelIds, startDate, endDate } = req.body as SuspiciousRequest;
 
   try {
     // Build query filters
     const where: any = {};
 
-    if (accountIds && accountIds.length > 0) {
-      where.accountId = { in: accountIds };
+    // Handle label-based filtering
+    let effectiveAccountIds = accountIds || [];
+    if (labelIds && labelIds.length > 0) {
+      const labelAccountIds = await getAccountIdsForLabels(labelIds);
+      effectiveAccountIds = effectiveAccountIds.length > 0
+        ? effectiveAccountIds.filter((id) => labelAccountIds.includes(id))
+        : labelAccountIds;
+    }
+
+    if (effectiveAccountIds.length > 0) {
+      where.accountId = { in: effectiveAccountIds };
     }
 
     if (startDate || endDate) {
@@ -437,8 +581,10 @@ function detectRecurringPatterns(
       occurrences: expenses.length,
       transactions: expenses.slice(0, 5).map((t) => ({
         id: t.id,
+        description: t.description,
         amount: t.amount,
         postedAt: t.postedAt,
+        accountName: t.account?.accountName,
       })),
       confidence: Math.min(0.95, 0.7 + expenses.length * 0.05),
     });

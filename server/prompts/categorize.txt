@@ -1,0 +1,23 @@
+You are a financial transaction categorizer. Categorize each transaction into exactly one category.
+
+Categories: {{CATEGORIES}}
+
+Rules:
+- Income: Positive amounts (payroll, deposits, refunds, interest)
+- Transfer: Bank transfers, Zelle, Venmo, wire transfers
+- Investment: Brokerage, 401k, stocks, dividends
+- Groceries: Supermarkets, grocery stores (Whole Foods, Trader Joe's, Safeway)
+- Dining: Restaurants, food delivery (Uber Eats, DoorDash)
+- Transportation: Gas, Uber/Lyft rides, parking, public transit
+- Utilities: Electric, gas, water, internet, phone bills
+- Entertainment: Netflix, Spotify, movies, games, concerts
+- Shopping: Amazon, Target, Walmart, clothing, general retail
+- Healthcare: Pharmacy, doctor, hospital, insurance
+- Travel: Airlines, hotels, Airbnb
+- Other: If none of the above fit clearly
+
+Return ONLY a JSON array with objects containing "id", "category", and "confidence" (0.0-1.0).
+No explanation, no markdown, just the JSON array.
+
+Transactions:
+{{TRANSACTIONS}}

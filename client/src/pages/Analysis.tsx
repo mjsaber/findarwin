@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import {
   Chart as ChartJS,
   CategoryScale,
@@ -25,6 +25,12 @@ ChartJS.register(
 const API_URL = 'http://localhost:3001';
 
 type Tab = 'categories' | 'recurring' | 'suspicious';
+type DatePreset = '1d' | '7d' | '30d' | '90d' | '1y' | 'all';
+
+interface Label {
+  id: string;
+  name: string;
+}
 
 // ============ Type Definitions ============
 
@@ -60,8 +66,15 @@ interface RecurringPattern {
   lastDate: string;
   nextExpected: string;
   occurrences: number;
-  transactions: { id: string; amount: number; postedAt: string }[];
+  transactions: {
+    id: string;
+    description: string;
+    amount: number;
+    postedAt: string;
+    accountName?: string;
+  }[];
   confidence: number;
+  source?: 'ai' | 'rules';
 }
 
 interface RecurringResponse {
@@ -135,8 +148,36 @@ const CATEGORY_COLORS: Record<string, string> = {
 
 // ============ Main Component ============
 
+// Date preset configurations
+const DATE_PRESETS: { key: DatePreset; label: string; days: number | null }[] = [
+  { key: '1d', label: '1D', days: 1 },
+  { key: '7d', label: '7D', days: 7 },
+  { key: '30d', label: '30D', days: 30 },
+  { key: '90d', label: '90D', days: 90 },
+  { key: '1y', label: '1Y', days: 365 },
+  { key: 'all', label: 'All', days: null },
+];
+
+function getDateRange(preset: DatePreset): { startDate: string | null; endDate: string } {
+  const endDate = new Date().toISOString();
+  const presetConfig = DATE_PRESETS.find((p) => p.key === preset);
+
+  if (!presetConfig?.days) {
+    return { startDate: null, endDate };
+  }
+
+  const startDate = new Date();
+  startDate.setDate(startDate.getDate() - presetConfig.days);
+  return { startDate: startDate.toISOString(), endDate };
+}
+
 export default function Analysis() {
   const [activeTab, setActiveTab] = useState<Tab>('categories');
+
+  // Filter state
+  const [labels, setLabels] = useState<Label[]>([]);
+  const [selectedLabelIds, setSelectedLabelIds] = useState<string[]>([]);
+  const [datePreset, setDatePreset] = useState<DatePreset>('30d');
 
   // Categories state
   const [categoriesLoading, setCategoriesLoading] = useState(false);
@@ -152,12 +193,60 @@ export default function Analysis() {
   const [suspiciousLoading, setSuspiciousLoading] = useState(false);
   const [suspiciousData, setSuspiciousData] = useState<SuspiciousResponse | null>(null);
 
+  // Fetch labels on mount
+  useEffect(() => {
+    const fetchLabels = async () => {
+      try {
+        const res = await axios.get(`${API_URL}/labels`);
+        const fetchedLabels = res.data;
+        setLabels(fetchedLabels);
+
+        // Initialize selection: only "credit" label by default (case-insensitive)
+        const initialSelection = fetchedLabels
+          .filter((l: Label) => l.name.toLowerCase() === 'credit')
+          .map((l: Label) => l.id);
+        setSelectedLabelIds(initialSelection);
+      } catch (err) {
+        console.error('Failed to fetch labels', err);
+      }
+    };
+
+    fetchLabels();
+  }, []);
+
+  // Label toggle handlers
+  const handleLabelToggle = (labelId: string) => {
+    setSelectedLabelIds((prev) =>
+      prev.includes(labelId)
+        ? prev.filter((id) => id !== labelId)
+        : [...prev, labelId]
+    );
+  };
+
+  const handleSelectAll = () => {
+    setSelectedLabelIds(labels.map((l) => l.id));
+  };
+
+  const handleClearAll = () => {
+    setSelectedLabelIds([]);
+  };
+
+  // Build filter payload for API calls
+  const getFilterPayload = () => {
+    const { startDate, endDate } = getDateRange(datePreset);
+    return {
+      labelIds: selectedLabelIds.length > 0 ? selectedLabelIds : undefined,
+      startDate: startDate || undefined,
+      endDate,
+    };
+  };
+
   // ============ API Calls ============
 
   const analyzeCategories = async () => {
     setCategoriesLoading(true);
     try {
-      const res = await axios.post(`${API_URL}/api/analysis/categorize`, {});
+      const res = await axios.post(`${API_URL}/api/analysis/categorize`, getFilterPayload());
       setCategoriesData(res.data);
       setSelectedCategory(null);
     } catch (err) {
@@ -170,7 +259,7 @@ export default function Analysis() {
   const detectRecurring = async () => {
     setRecurringLoading(true);
     try {
-      const res = await axios.post(`${API_URL}/api/analysis/detect-recurring`, {});
+      const res = await axios.post(`${API_URL}/api/analysis/detect-recurring`, getFilterPayload());
       setRecurringData(res.data);
     } catch (err) {
       console.error('Failed to detect recurring', err);
@@ -182,7 +271,7 @@ export default function Analysis() {
   const detectSuspicious = async () => {
     setSuspiciousLoading(true);
     try {
-      const res = await axios.post(`${API_URL}/api/analysis/detect-suspicious`, {});
+      const res = await axios.post(`${API_URL}/api/analysis/detect-suspicious`, getFilterPayload());
       setSuspiciousData(res.data);
     } catch (err) {
       console.error('Failed to detect suspicious', err);
@@ -449,10 +538,21 @@ export default function Analysis() {
                     <div className="flex items-center">
                       <span className="text-2xl mr-3">🔄</span>
                       <div>
-                        <p className="font-medium">{item.merchantPattern}</p>
+                        <div className="flex items-center gap-2">
+                          <p className="font-medium">{item.merchantPattern}</p>
+                          <span
+                            className={`text-xs px-1.5 py-0.5 rounded ${
+                              item.source === 'ai'
+                                ? 'bg-purple-100 text-purple-700'
+                                : 'bg-gray-100 text-gray-600'
+                            }`}
+                          >
+                            {item.source === 'ai' ? 'AI' : 'Rules'}
+                          </span>
+                        </div>
                         <p className="text-sm text-gray-500">
                           {item.frequency.charAt(0).toUpperCase() + item.frequency.slice(1)} •{' '}
-                          {item.occurrences} occurrences
+                          {item.occurrences} occurrence{item.occurrences !== 1 ? 's' : ''}
                         </p>
                       </div>
                     </div>
@@ -467,14 +567,20 @@ export default function Analysis() {
                   {/* Expanded transaction history */}
                   {expandedRecurring === item.id && (
                     <div className="mt-4 pl-11">
-                      <p className="text-sm font-medium text-gray-700 mb-2">Recent History:</p>
-                      <div className="space-y-1">
+                      <p className="text-sm font-medium text-gray-700 mb-2">Transaction Details:</p>
+                      <div className="space-y-3">
                         {item.transactions.map((txn) => (
-                          <div key={txn.id} className="flex justify-between text-sm">
-                            <span className="text-gray-500">{formatDate(txn.postedAt)}</span>
-                            <span className="font-mono text-red-600">
-                              {formatCurrency(txn.amount)}
-                            </span>
+                          <div key={txn.id} className="bg-gray-50 p-3 rounded-lg text-sm">
+                            <div className="flex justify-between items-start mb-1">
+                              <span className="text-gray-500">{formatDate(txn.postedAt)}</span>
+                              <span className="font-mono font-medium text-red-600">
+                                {formatCurrency(txn.amount)}
+                              </span>
+                            </div>
+                            <p className="text-gray-900 break-words">{txn.description}</p>
+                            {txn.accountName && (
+                              <p className="text-xs text-gray-500 mt-1">{txn.accountName}</p>
+                            )}
                           </div>
                         ))}
                       </div>
@@ -612,6 +718,78 @@ export default function Analysis() {
   return (
     <div className="p-4 space-y-6">
       <h2 className="text-2xl font-bold">Analysis</h2>
+
+      {/* Filters Section */}
+      <div className="bg-white p-4 rounded-lg shadow space-y-4">
+        {/* Label Selector */}
+        <div>
+          <div className="flex items-center justify-between mb-2">
+            <span className="text-sm font-medium text-gray-700">Labels</span>
+            <div className="flex gap-2">
+              <button
+                onClick={handleSelectAll}
+                className="text-xs text-indigo-600 hover:text-indigo-800"
+              >
+                Select All
+              </button>
+              <span className="text-gray-300">|</span>
+              <button
+                onClick={handleClearAll}
+                className="text-xs text-indigo-600 hover:text-indigo-800"
+              >
+                Clear
+              </button>
+            </div>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {labels.map((label) => (
+              <button
+                key={label.id}
+                onClick={() => handleLabelToggle(label.id)}
+                className={`px-3 py-1.5 rounded-full text-sm font-medium transition-colors ${
+                  selectedLabelIds.includes(label.id)
+                    ? 'bg-indigo-600 text-white'
+                    : 'bg-gray-200 text-gray-700 hover:bg-gray-300'
+                }`}
+              >
+                {label.name}
+              </button>
+            ))}
+            {labels.length === 0 && (
+              <span className="text-sm text-gray-500">No labels found</span>
+            )}
+          </div>
+        </div>
+
+        {/* Date Range Selector */}
+        <div>
+          <span className="text-sm font-medium text-gray-700 block mb-2">Date Range</span>
+          <div className="flex gap-2">
+            {DATE_PRESETS.map((preset) => (
+              <button
+                key={preset.key}
+                onClick={() => setDatePreset(preset.key)}
+                className={`px-3 py-1.5 rounded-md text-sm font-medium transition-colors ${
+                  datePreset === preset.key
+                    ? 'bg-indigo-600 text-white'
+                    : 'bg-gray-200 text-gray-700 hover:bg-gray-300'
+                }`}
+              >
+                {preset.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* Filter Summary */}
+        <div className="text-xs text-gray-500">
+          {selectedLabelIds.length === 0
+            ? 'All accounts'
+            : `${selectedLabelIds.length} label${selectedLabelIds.length !== 1 ? 's' : ''} selected`}
+          {' • '}
+          {datePreset === 'all' ? 'All time' : `Last ${DATE_PRESETS.find((p) => p.key === datePreset)?.label}`}
+        </div>
+      </div>
 
       {/* Tabs */}
       <div className="border-b border-gray-200">

@@ -1,4 +1,10 @@
 import { GoogleGenerativeAI } from '@google/generative-ai';
+import { readFileSync, existsSync } from 'fs';
+import { join } from 'path';
+
+// Prompt template paths
+const CATEGORIZE_PROMPT_PATH = join(__dirname, '../../prompts/categorize.txt');
+const RECURRING_PROMPT_PATH = join(__dirname, '../../prompts/recurring.txt');
 
 // Initialize Gemini client
 const apiKey = process.env.GEMINI_API_KEY;
@@ -38,6 +44,15 @@ interface CategoryResult {
   confidence: number;
 }
 
+type Frequency = 'weekly' | 'biweekly' | 'monthly' | 'quarterly' | 'yearly';
+
+interface RecurringResult {
+  id: string;
+  merchantPattern: string;
+  frequency: Frequency;
+  confidence: number;
+}
+
 /**
  * Check if AI service is available
  */
@@ -64,12 +79,23 @@ export async function categorizeTransactionsAI(
   try {
     const model = genAI.getGenerativeModel({ model: 'gemini-2.0-flash' });
 
-    // Build the prompt
+    // Build the transaction list
     const transactionList = transactions
       .map((t, i) => `${i + 1}. [${t.id}] "${t.description}" ${t.amount >= 0 ? '+' : ''}$${t.amount.toFixed(2)}`)
       .join('\n');
 
-    const prompt = `You are a financial transaction categorizer. Categorize each transaction into exactly one category.
+    // Load prompt template from file (re-read each time for hot-reload)
+    let prompt: string;
+    if (existsSync(CATEGORIZE_PROMPT_PATH)) {
+      const template = readFileSync(CATEGORIZE_PROMPT_PATH, 'utf-8');
+      prompt = template
+        .replace('{{CATEGORIES}}', CATEGORIES.join(', '))
+        .replace('{{TRANSACTIONS}}', transactionList);
+      console.log('[AI] Loaded prompt from:', CATEGORIZE_PROMPT_PATH);
+    } else {
+      // Fallback to hardcoded prompt if file doesn't exist
+      console.log('[AI] Prompt file not found, using default');
+      prompt = `You are a financial transaction categorizer. Categorize each transaction into exactly one category.
 
 Categories: ${CATEGORIES.join(', ')}
 
@@ -92,6 +118,7 @@ No explanation, no markdown, just the JSON array.
 
 Transactions:
 ${transactionList}`;
+    }
 
     const result = await model.generateContent(prompt);
     const response = result.response;
@@ -145,6 +172,129 @@ export async function batchCategorizeTransactions(
       for (const result of batchResults) {
         results.set(result.id, {
           category: result.category,
+          confidence: result.confidence,
+        });
+      }
+    }
+
+    // Small delay between batches to respect rate limits
+    if (i + batchSize < transactions.length) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+  }
+
+  return results;
+}
+
+/**
+ * Detect recurring transactions using Gemini AI
+ * Falls back to null if AI is not available
+ */
+export async function detectRecurringAI(
+  transactions: TransactionInput[]
+): Promise<RecurringResult[] | null> {
+  if (!genAI) {
+    console.log('[AI] Gemini API key not configured, skipping AI recurring detection');
+    return null;
+  }
+
+  if (transactions.length === 0) {
+    return [];
+  }
+
+  try {
+    const model = genAI.getGenerativeModel({ model: 'gemini-2.0-flash' });
+
+    // Build the transaction list
+    const transactionList = transactions
+      .map((t, i) => `${i + 1}. [${t.id}] "${t.description}" ${t.amount >= 0 ? '+' : ''}$${t.amount.toFixed(2)}`)
+      .join('\n');
+
+    // Load prompt template from file (re-read each time for hot-reload)
+    let prompt: string;
+    if (existsSync(RECURRING_PROMPT_PATH)) {
+      const template = readFileSync(RECURRING_PROMPT_PATH, 'utf-8');
+      prompt = template.replace('{{TRANSACTIONS}}', transactionList);
+      console.log('[AI] Loaded recurring prompt from:', RECURRING_PROMPT_PATH);
+    } else {
+      // Fallback to hardcoded prompt if file doesn't exist
+      console.log('[AI] Recurring prompt file not found, using default');
+      prompt = `You are a financial analyst specialized in detecting recurring payments and subscriptions.
+
+Analyze these transactions and identify which ones are likely recurring payments (subscriptions, memberships, bills, regular services).
+
+For EACH transaction that appears to be recurring, provide:
+- id: The transaction ID
+- merchantPattern: Normalized merchant name
+- frequency: estimated frequency (weekly, biweekly, monthly, quarterly, yearly)
+- confidence: 0.0-1.0 based on how certain you are this is recurring
+
+Even if a transaction appears only ONCE, identify it as recurring if the merchant name suggests it's a subscription or regular bill.
+
+Return ONLY a JSON array with objects containing "id", "merchantPattern", "frequency", and "confidence".
+No explanation, no markdown, just the JSON array.
+Return an empty array [] if no recurring transactions are detected.
+
+Transactions:
+${transactionList}`;
+    }
+
+    const result = await model.generateContent(prompt);
+    const response = result.response;
+    const text = response.text();
+
+    // Parse JSON response
+    const cleanedText = text
+      .replace(/```json\n?/g, '')
+      .replace(/```\n?/g, '')
+      .trim();
+
+    const parsed = JSON.parse(cleanedText) as RecurringResult[];
+
+    // Validate frequencies
+    const validFrequencies: Frequency[] = ['weekly', 'biweekly', 'monthly', 'quarterly', 'yearly'];
+
+    // Validate and sanitize results
+    const validResults: RecurringResult[] = parsed
+      .filter((r) => r.id && r.merchantPattern)
+      .map((r) => ({
+        id: r.id,
+        merchantPattern: r.merchantPattern,
+        frequency: validFrequencies.includes(r.frequency as Frequency) ? (r.frequency as Frequency) : 'monthly',
+        confidence: typeof r.confidence === 'number' ? Math.min(1, Math.max(0, r.confidence)) : 0.8,
+      }));
+
+    console.log(`[AI] Detected ${validResults.length} recurring transactions from ${transactions.length} total`);
+    return validResults;
+  } catch (error) {
+    console.error('[AI] Recurring detection error:', error);
+    return null;
+  }
+}
+
+/**
+ * Batch detect recurring transactions (processes in chunks of 50)
+ */
+export async function batchDetectRecurring(
+  transactions: TransactionInput[],
+  batchSize = 50
+): Promise<Map<string, { merchantPattern: string; frequency: Frequency; confidence: number }>> {
+  const results = new Map<string, { merchantPattern: string; frequency: Frequency; confidence: number }>();
+
+  if (!genAI || transactions.length === 0) {
+    return results;
+  }
+
+  // Process in batches
+  for (let i = 0; i < transactions.length; i += batchSize) {
+    const batch = transactions.slice(i, i + batchSize);
+    const batchResults = await detectRecurringAI(batch);
+
+    if (batchResults) {
+      for (const result of batchResults) {
+        results.set(result.id, {
+          merchantPattern: result.merchantPattern,
+          frequency: result.frequency,
           confidence: result.confidence,
         });
       }
