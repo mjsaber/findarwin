@@ -1,4 +1,4 @@
-import { useEffect, useState, useMemo } from 'react';
+import { useEffect, useState, useMemo, useRef, useCallback } from 'react';
 import axios from 'axios';
 import {
   Chart as ChartJS,
@@ -71,6 +71,10 @@ export default function Transactions() {
   const [loading, setLoading] = useState(true);
   const [offset, setOffset] = useState(0);
   const [total, setTotal] = useState(0);
+  const [selectedPeriod, setSelectedPeriod] = useState<string | null>(null);
+  const [periodTransactions, setPeriodTransactions] = useState<Transaction[] | null>(null);
+  const [txTypeFilter, setTxTypeFilter] = useState<'all' | 'income' | 'spend'>('all');
+  const tableRef = useRef<HTMLDivElement>(null);
   const limit = 50;
 
   // Calculate date range from preset
@@ -162,6 +166,54 @@ export default function Transactions() {
     }
   };
 
+  // Fetch all transactions for the selected period from the API
+  useEffect(() => {
+    if (!selectedPeriod) {
+      setPeriodTransactions(null);
+      return;
+    }
+
+    const fetchPeriodTransactions = async () => {
+      setLoading(true);
+      try {
+        const params = new URLSearchParams();
+        if (selectedAccountIds.length > 0) {
+          params.append('accountId', selectedAccountIds.join(','));
+        }
+
+        // Compute date range for the period using local time (matching server's getPeriodKey)
+        const parts = selectedPeriod.split('-').map(Number);
+        let periodStart: Date;
+        let periodEnd: Date;
+
+        if (groupBy === 'month') {
+          periodStart = new Date(parts[0], parts[1] - 1, 1);
+          periodEnd = new Date(parts[0], parts[1], 1); // first of next month
+        } else if (groupBy === 'week') {
+          periodStart = new Date(parts[0], parts[1] - 1, parts[2]);
+          periodEnd = new Date(parts[0], parts[1] - 1, parts[2] + 7);
+        } else {
+          periodStart = new Date(parts[0], parts[1] - 1, parts[2]);
+          periodEnd = new Date(parts[0], parts[1] - 1, parts[2] + 1);
+        }
+
+        params.append('startDate', periodStart.toISOString());
+        params.append('endDate', periodEnd.toISOString());
+        params.append('limit', '1000');
+        params.append('offset', '0');
+
+        const res = await axios.get(`${API_URL}/transactions?${params}`);
+        setPeriodTransactions(res.data.transactions);
+      } catch (err) {
+        console.error('Failed to fetch period transactions', err);
+      } finally {
+        setLoading(false);
+      }
+    };
+
+    fetchPeriodTransactions();
+  }, [selectedPeriod, selectedAccountIds, groupBy]);
+
   const handleAccountToggle = (accountId: string) => {
     setSelectedAccountIds((prev) =>
       prev.includes(accountId)
@@ -209,7 +261,8 @@ export default function Transactions() {
           { month: 'short', year: '2-digit' }
         );
       }
-      return new Date(t.period).toLocaleDateString('en-US', {
+      const [y, m, d] = t.period.split('-').map(Number);
+      return new Date(y, m - 1, d).toLocaleDateString('en-US', {
         month: 'short',
         day: 'numeric',
       });
@@ -218,25 +271,54 @@ export default function Transactions() {
       {
         label: 'Income',
         data: trends.map((t) => t.income),
-        borderColor: '#10B981',
-        backgroundColor: 'rgba(16, 185, 129, 0.1)',
+        borderColor: '#2563EB',
+        backgroundColor: 'rgba(37, 99, 235, 0.1)',
         fill: true,
         tension: 0.3,
       },
       {
         label: 'Expenses',
         data: trends.map((t) => Math.abs(t.expenses)),
-        borderColor: '#EF4444',
-        backgroundColor: 'rgba(239, 68, 68, 0.1)',
+        borderColor: '#F59E0B',
+        backgroundColor: 'rgba(245, 158, 11, 0.1)',
         fill: true,
         tension: 0.3,
+        borderDash: [5, 5],
       },
     ],
   };
 
+  const handleChartClick = useCallback(
+    (_event: any, elements: any[]) => {
+      if (elements.length === 0) return;
+      const index = elements[0].index;
+      const datasetIndex = elements[0].datasetIndex;
+      const period = trends[index]?.period;
+      if (!period) return;
+
+      if (selectedPeriod === period) {
+        setSelectedPeriod(null);
+        setTxTypeFilter('all');
+      } else {
+        setSelectedPeriod(period);
+        // datasetIndex 0 = Income, 1 = Expenses
+        setTxTypeFilter(datasetIndex === 0 ? 'income' : 'spend');
+        setTimeout(() => {
+          tableRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }, 0);
+      }
+    },
+    [trends, selectedPeriod]
+  );
+
   const chartOptions = {
     responsive: true,
     maintainAspectRatio: false,
+    onClick: handleChartClick,
+    interaction: {
+      mode: 'index' as const,
+      intersect: false,
+    },
     plugins: {
       legend: {
         position: 'top' as const,
@@ -264,6 +346,33 @@ export default function Transactions() {
       },
     },
   };
+
+  const filteredTransactions = useMemo(() => {
+    // Use period-fetched transactions when a period is selected, otherwise paginated list
+    let filtered = selectedPeriod && periodTransactions ? periodTransactions : transactions;
+
+    if (txTypeFilter === 'income') {
+      filtered = filtered.filter((txn) => txn.amount >= 0);
+    } else if (txTypeFilter === 'spend') {
+      filtered = filtered.filter((txn) => txn.amount < 0);
+    }
+
+    if (txTypeFilter !== 'all') {
+      filtered = [...filtered].sort((a, b) => Math.abs(b.amount) - Math.abs(a.amount));
+    }
+
+    return filtered;
+  }, [transactions, periodTransactions, selectedPeriod, txTypeFilter]);
+
+  const baseTransactions = selectedPeriod && periodTransactions ? periodTransactions : transactions;
+  const incomeCount = useMemo(
+    () => baseTransactions.filter((t) => t.amount >= 0).length,
+    [baseTransactions]
+  );
+  const spendCount = useMemo(
+    () => baseTransactions.filter((t) => t.amount < 0).length,
+    [baseTransactions]
+  );
 
   return (
     <div className="p-4 space-y-6">
@@ -332,13 +441,13 @@ export default function Transactions() {
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           <div className="bg-white p-6 rounded-lg shadow">
             <h3 className="text-gray-500 text-sm font-medium">Expenses</h3>
-            <p className="text-3xl font-bold mt-2 text-red-600">
+            <p className="text-3xl font-bold mt-2 text-amber-600">
               {formatCurrency(Math.abs(summary.totalExpenses))}
             </p>
           </div>
           <div className="bg-white p-6 rounded-lg shadow">
             <h3 className="text-gray-500 text-sm font-medium">Income</h3>
-            <p className="text-3xl font-bold mt-2 text-green-600">
+            <p className="text-3xl font-bold mt-2 text-blue-600">
               {formatCurrency(summary.totalIncome)}
             </p>
           </div>
@@ -347,8 +456,8 @@ export default function Transactions() {
             <p
               className={`text-3xl font-bold mt-2 ${
                 summary.totalIncome + summary.totalExpenses >= 0
-                  ? 'text-green-600'
-                  : 'text-red-600'
+                  ? 'text-blue-600'
+                  : 'text-amber-600'
               }`}
             >
               {formatCurrency(summary.totalIncome + summary.totalExpenses)}
@@ -385,12 +494,56 @@ export default function Transactions() {
       )}
 
       {/* Transaction List */}
-      <div className="bg-white shadow rounded-lg overflow-hidden">
-        <div className="px-6 py-4 border-b border-gray-200 flex justify-between items-center">
-          <h3 className="text-lg font-medium">
-            Transactions ({summary?.transactionCount || 0})
-          </h3>
+      <div ref={tableRef} className="bg-white shadow rounded-lg overflow-hidden">
+        <div className="px-6 py-4 border-b border-gray-200">
+          <div className="flex justify-between items-center">
+            <h3 className="text-lg font-medium">
+              Transactions ({summary?.transactionCount || 0})
+            </h3>
+            <div className="flex gap-1">
+              {([
+                { key: 'all' as const, label: 'All', count: baseTransactions.length },
+                { key: 'income' as const, label: 'Income', count: incomeCount },
+                { key: 'spend' as const, label: 'Spend', count: spendCount },
+              ]).map((tab) => (
+                <button
+                  key={tab.key}
+                  onClick={() => setTxTypeFilter(tab.key)}
+                  className={`px-3 py-1 rounded text-sm ${
+                    txTypeFilter === tab.key
+                      ? 'bg-indigo-600 text-white'
+                      : 'bg-gray-200 text-gray-700 hover:bg-gray-300'
+                  }`}
+                >
+                  {tab.label} ({tab.count})
+                </button>
+              ))}
+            </div>
+          </div>
         </div>
+
+        {/* Period Filter Banner */}
+        {selectedPeriod && (
+          <div className="px-6 py-3 bg-indigo-50 border-b border-indigo-100 flex items-center justify-between">
+            <span className="text-sm text-indigo-800">
+              Showing transactions for:{' '}
+              <strong>
+                {groupBy === 'month'
+                  ? (() => { const [y, m] = selectedPeriod.split('-').map(Number); return new Date(y, m - 1).toLocaleDateString('en-US', { month: 'long', year: 'numeric' }); })()
+                  : groupBy === 'week'
+                  ? (() => { const [y, m, d] = selectedPeriod.split('-').map(Number); const start = new Date(y, m - 1, d); const end = new Date(y, m - 1, d + 6); return `${start.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })} – ${end.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}`; })()
+                  : (() => { const [y, m, d] = selectedPeriod.split('-').map(Number); return new Date(y, m - 1, d).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }); })()}
+              </strong>
+            </span>
+            <button
+              onClick={() => setSelectedPeriod(null)}
+              className="text-sm text-indigo-600 hover:text-indigo-800 font-medium"
+            >
+              Clear
+            </button>
+          </div>
+        )}
+
         <div className="overflow-x-auto">
           <table className="min-w-full divide-y divide-gray-200">
             <thead className="bg-gray-50">
@@ -410,7 +563,7 @@ export default function Transactions() {
               </tr>
             </thead>
             <tbody className="bg-white divide-y divide-gray-200">
-              {transactions.map((txn) => (
+              {filteredTransactions.map((txn) => (
                 <tr key={txn.id}>
                   <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
                     {formatDate(txn.postedAt)}
@@ -423,7 +576,7 @@ export default function Transactions() {
                   </td>
                   <td
                     className={`px-6 py-4 whitespace-nowrap text-sm text-right font-mono ${
-                      txn.amount >= 0 ? 'text-green-600' : 'text-red-600'
+                      txn.amount >= 0 ? 'text-blue-600' : 'text-amber-600'
                     }`}
                   >
                     {formatCurrency(txn.amount)}
@@ -435,7 +588,7 @@ export default function Transactions() {
         </div>
 
         {/* Load More */}
-        {transactions.length < total && (
+        {!selectedPeriod && transactions.length < total && (
           <div className="px-6 py-4 border-t border-gray-200">
             <button
               onClick={loadMore}
@@ -448,9 +601,11 @@ export default function Transactions() {
         )}
 
         {/* Empty State */}
-        {!loading && transactions.length === 0 && (
+        {!loading && filteredTransactions.length === 0 && (
           <div className="px-6 py-12 text-center text-gray-500">
-            No transactions found. Try adjusting your filters or sync your accounts.
+            {selectedPeriod || txTypeFilter !== 'all'
+              ? 'No transactions match the current filters.'
+              : 'No transactions found. Try adjusting your filters or sync your accounts.'}
           </div>
         )}
       </div>
