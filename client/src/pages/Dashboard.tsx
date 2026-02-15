@@ -2,10 +2,9 @@ import { useEffect, useState, useMemo } from 'react';
 import axios from 'axios';
 import { Chart as ChartJS, CategoryScale, LinearScale, PointElement, LineElement, Title, Tooltip, Legend, Filler } from 'chart.js';
 import LabelTrendChart from '../components/LabelTrendChart';
+import { API_URL } from '../config';
 
 ChartJS.register(CategoryScale, LinearScale, PointElement, LineElement, Title, Tooltip, Legend, Filler);
-
-const API_URL = 'http://localhost:3001';
 
 interface Label {
   id: string;

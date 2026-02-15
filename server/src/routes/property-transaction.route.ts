@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { createHash } from 'crypto';
 import prisma from '../prisma';
+import { isAIEnabled, analyzePropertyTransactionsAI, getPropertyAnalyzePromptTemplate } from '../services/ai.service';
 
 const router = Router();
 
@@ -52,18 +53,22 @@ router.post('/sync', async (req, res) => {
 
   try {
     let inserted = 0;
+    const results: { index: number; status: 'inserted' | 'skipped'; id: string }[] = [];
 
-    for (const t of transactions) {
+    for (let i = 0; i < transactions.length; i++) {
+      const t = transactions[i];
       const id = hashTransaction(t);
       const date = new Date(t.date);
       const result = await prisma.$executeRawUnsafe(
         `INSERT OR IGNORE INTO PropertyTransaction (id, date, type, party, property, description, amount, createdAt) VALUES (${id.toString()}, ?, ?, ?, ?, ?, ?, datetime('now'))`,
         date, t.type, t.party, t.property, t.description, t.amount
       );
-      inserted += result;
+      const wasInserted = result > 0;
+      if (wasInserted) inserted++;
+      results.push({ index: i, status: wasInserted ? 'inserted' : 'skipped', id: id.toString() });
     }
 
-    res.json({ inserted, skipped: transactions.length - inserted });
+    res.json({ inserted, skipped: transactions.length - inserted, results });
   } catch (error: any) {
     console.error('[PropertyTransaction] Sync failed:', error);
     res.status(500).json({ error: 'Failed to sync transactions' });
@@ -92,6 +97,54 @@ router.get('/filters', async (_req, res) => {
   } catch (error: any) {
     console.error('[PropertyTransaction] Failed to fetch filters:', error);
     res.status(500).json({ error: 'Failed to fetch filters' });
+  }
+});
+
+/**
+ * GET /property-transactions/analyze/prompt
+ * Returns the default prompt template for property analysis
+ */
+router.get('/analyze/prompt', (_req, res) => {
+  res.json({
+    prompt: getPropertyAnalyzePromptTemplate(),
+    aiEnabled: isAIEnabled(),
+  });
+});
+
+/**
+ * POST /property-transactions/analyze
+ * Analyze selected property transactions using AI
+ * Body: { transactions: [...], prompt?: string }
+ */
+router.post('/analyze', async (req, res) => {
+  const { transactions, prompt } = req.body;
+
+  if (!isAIEnabled()) {
+    return res.status(503).json({ error: 'AI service not available. GEMINI_API_KEY not configured.' });
+  }
+
+  if (!Array.isArray(transactions) || transactions.length === 0) {
+    return res.status(400).json({ error: 'transactions must be a non-empty array' });
+  }
+
+  for (let i = 0; i < transactions.length; i++) {
+    const t = transactions[i];
+    if (!t.date || !t.type || !t.party || !t.property || !t.description || typeof t.amount !== 'number') {
+      return res.status(400).json({ error: `Transaction ${i}: missing required fields` });
+    }
+  }
+
+  try {
+    const analysis = await analyzePropertyTransactionsAI(transactions, prompt || undefined);
+
+    if (analysis === null) {
+      return res.status(500).json({ error: 'AI analysis failed' });
+    }
+
+    res.json({ analysis });
+  } catch (error: any) {
+    console.error('[PropertyTransaction] Analysis failed:', error);
+    res.status(500).json({ error: 'Failed to analyze transactions' });
   }
 });
 

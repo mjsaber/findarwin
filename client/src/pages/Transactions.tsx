@@ -12,6 +12,7 @@ import {
   Filler,
 } from 'chart.js';
 import { Line } from 'react-chartjs-2';
+import { API_URL } from '../config';
 
 ChartJS.register(
   CategoryScale,
@@ -23,8 +24,6 @@ ChartJS.register(
   Legend,
   Filler
 );
-
-const API_URL = 'http://localhost:3001';
 
 interface Account {
   id: string;

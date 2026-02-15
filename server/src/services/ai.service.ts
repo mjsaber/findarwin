@@ -5,6 +5,7 @@ import { join } from 'path';
 // Prompt template paths
 const CATEGORIZE_PROMPT_PATH = join(__dirname, '../../prompts/categorize.txt');
 const RECURRING_PROMPT_PATH = join(__dirname, '../../prompts/recurring.txt');
+const PROPERTY_ANALYZE_PROMPT_PATH = join(__dirname, '../../prompts/property-analyze.txt');
 
 // Initialize Gemini client
 const apiKey = process.env.GEMINI_API_KEY;
@@ -307,4 +308,82 @@ export async function batchDetectRecurring(
   }
 
   return results;
+}
+
+// ============ Property Transaction Analysis ============
+
+interface PropertyTransactionInput {
+  date: string;
+  type: string;
+  party: string;
+  property: string;
+  description: string;
+  amount: number;
+}
+
+/**
+ * Get the default property analysis prompt template (for UI display)
+ */
+export function getPropertyAnalyzePromptTemplate(): string {
+  if (existsSync(PROPERTY_ANALYZE_PROMPT_PATH)) {
+    return readFileSync(PROPERTY_ANALYZE_PROMPT_PATH, 'utf-8');
+  }
+  return 'Analyze these property transactions for overcharges, duplicate charges, and red flags:\n\n{{TRANSACTIONS}}';
+}
+
+/**
+ * Analyze property transactions using Gemini AI
+ * Returns free-form markdown analysis
+ * Accepts an optional custom prompt to allow user editing
+ */
+export async function analyzePropertyTransactionsAI(
+  transactions: PropertyTransactionInput[],
+  customPrompt?: string
+): Promise<string | null> {
+  if (!genAI) {
+    console.log('[AI] Gemini API key not configured, skipping property analysis');
+    return null;
+  }
+
+  if (transactions.length === 0) {
+    return null;
+  }
+
+  try {
+    const model = genAI.getGenerativeModel({ model: 'gemini-2.0-flash' });
+
+    // Build the transaction list
+    const transactionList = transactions
+      .map(
+        (t, i) =>
+          `${i + 1}. [${t.date}] Type: ${t.type} | Party: ${t.party} | Property: ${t.property} | "${t.description}" | ${t.amount >= 0 ? '+' : ''}$${t.amount.toFixed(2)}`
+      )
+      .join('\n');
+
+    let prompt: string;
+
+    if (customPrompt) {
+      // User provided an edited prompt
+      prompt = customPrompt.includes('{{TRANSACTIONS}}')
+        ? customPrompt.replace('{{TRANSACTIONS}}', transactionList)
+        : customPrompt + '\n\nTransactions:\n' + transactionList;
+    } else if (existsSync(PROPERTY_ANALYZE_PROMPT_PATH)) {
+      const template = readFileSync(PROPERTY_ANALYZE_PROMPT_PATH, 'utf-8');
+      prompt = template.replace('{{TRANSACTIONS}}', transactionList);
+      console.log('[AI] Loaded property analysis prompt from:', PROPERTY_ANALYZE_PROMPT_PATH);
+    } else {
+      console.log('[AI] Property analysis prompt file not found, using default');
+      prompt = `Analyze these property transactions for overcharges, duplicate charges, and red flags:\n\n${transactionList}`;
+    }
+
+    const result = await model.generateContent(prompt);
+    const response = result.response;
+    const text = response.text();
+
+    console.log(`[AI] Property analysis complete for ${transactions.length} transactions`);
+    return text;
+  } catch (error) {
+    console.error('[AI] Property analysis error:', error);
+    return null;
+  }
 }

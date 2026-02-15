@@ -1,8 +1,7 @@
 import { useEffect, useState, useMemo, useCallback, useRef } from 'react';
 import axios from 'axios';
 import { TrendingUp, Plus, Settings, RefreshCw, Trash2, Check, X } from 'lucide-react';
-
-const API_URL = 'http://localhost:3001';
+import { API_URL } from '../config';
 
 interface Label {
   id: string;

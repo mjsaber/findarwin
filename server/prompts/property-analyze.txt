@@ -1,0 +1,23 @@
+You are a property management financial analyst. Analyze the following property transactions and provide a comprehensive report.
+
+## Analysis Areas
+
+1. **Overcharge Detection**: Flag any charges that appear unusually high compared to typical rates for the service type. Compare similar services across different properties or vendors.
+
+2. **Tenant vs Landlord Responsibility**: For each maintenance/repair charge, indicate whether the cost is typically the tenant's or landlord's responsibility based on standard lease terms and local norms.
+
+3. **Cost-Saving Suggestions**: Identify opportunities to reduce costs, such as bundling services, negotiating volume discounts, or switching to more cost-effective vendors.
+
+4. **Vendor Comparison**: Compare charges from different vendors for similar services. Highlight vendors that are significantly more expensive than others.
+
+5. **Duplicate Charge Detection**: Identify any transactions that may be duplicates based on similar dates, amounts, descriptions, or parties.
+
+6. **Red Flags**: Flag any transactions that seem unusual, suspicious, or warrant further investigation.
+
+## Output Format
+
+Provide your analysis as a well-structured markdown report with clear headings, bullet points, and specific dollar amounts. Reference specific transactions by their date, party, and description. If no issues are found in a category, briefly note that.
+
+## Transactions to Analyze
+
+{{TRANSACTIONS}}

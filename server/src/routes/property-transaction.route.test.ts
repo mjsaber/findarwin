@@ -48,6 +48,11 @@ describe('Property Transaction Endpoints', () => {
       expect(res.status).toBe(200);
       expect(res.body.inserted).toBe(3);
       expect(res.body.skipped).toBe(0);
+      expect(res.body.results).toHaveLength(3);
+      expect(res.body.results[0]).toMatchObject({ index: 0, status: 'inserted' });
+      expect(res.body.results[0].id).toBeDefined();
+      expect(res.body.results[1]).toMatchObject({ index: 1, status: 'inserted' });
+      expect(res.body.results[2]).toMatchObject({ index: 2, status: 'inserted' });
     });
 
     it('should skip duplicates on re-sync', async () => {
@@ -58,6 +63,8 @@ describe('Property Transaction Endpoints', () => {
       expect(res.status).toBe(200);
       expect(res.body.inserted).toBe(0);
       expect(res.body.skipped).toBe(3);
+      expect(res.body.results).toHaveLength(3);
+      expect(res.body.results.every((r: any) => r.status === 'skipped')).toBe(true);
     });
 
     it('should insert new and skip existing in mixed batch', async () => {
@@ -80,6 +87,8 @@ describe('Property Transaction Endpoints', () => {
       expect(res.status).toBe(200);
       expect(res.body.inserted).toBe(1);
       expect(res.body.skipped).toBe(1);
+      expect(res.body.results[0]).toMatchObject({ index: 0, status: 'skipped' });
+      expect(res.body.results[1]).toMatchObject({ index: 1, status: 'inserted' });
     });
 
     it('should reject empty array', async () => {
@@ -221,5 +230,62 @@ describe('Property Transaction Endpoints', () => {
       expect(res.body.parties).toContain('Plumber Co');
       expect(res.body.parties).toContain('Jane Smith');
     });
+  });
+
+  describe('GET /property-transactions/analyze/prompt', () => {
+    it('should return prompt template and aiEnabled flag', async () => {
+      const res = await request(app).get('/property-transactions/analyze/prompt');
+
+      expect(res.status).toBe(200);
+      expect(res.body.prompt).toBeDefined();
+      expect(typeof res.body.prompt).toBe('string');
+      expect(res.body.prompt).toContain('{{TRANSACTIONS}}');
+      expect(typeof res.body.aiEnabled).toBe('boolean');
+    });
+  });
+
+  describe('POST /property-transactions/analyze', () => {
+    it('should reject empty transactions array', async () => {
+      const res = await request(app)
+        .post('/property-transactions/analyze')
+        .send({ transactions: [] });
+
+      expect(res.status).toBe(400);
+      expect(res.body.error).toContain('non-empty array');
+    });
+
+    it('should reject transactions with missing fields', async () => {
+      const res = await request(app)
+        .post('/property-transactions/analyze')
+        .send({
+          transactions: [{ date: '2026-01-01', type: 'Cash In' }],
+        });
+
+      expect(res.status).toBe(400);
+      expect(res.body.error).toContain('missing required fields');
+    });
+
+    it('should handle valid transactions request', async () => {
+      const res = await request(app)
+        .post('/property-transactions/analyze')
+        .send({
+          transactions: [
+            {
+              date: '2026-01-15',
+              type: 'Cash Out',
+              party: 'Plumber Co',
+              property: '123 Main St',
+              description: 'Plumbing repair',
+              amount: -350,
+            },
+          ],
+        });
+
+      // 503 if no API key, 200 if AI is configured
+      expect([200, 503]).toContain(res.status);
+      if (res.status === 200) {
+        expect(typeof res.body.analysis).toBe('string');
+      }
+    }, 30000);
   });
 });

@@ -1,7 +1,8 @@
-import { useEffect, useState, useCallback } from 'react';
+import { useEffect, useState, useCallback, useMemo } from 'react';
 import axios from 'axios';
-
-const API_URL = 'http://localhost:3001';
+import ReactMarkdown from 'react-markdown';
+import { X, Sparkles, CheckSquare, Square, Loader2 } from 'lucide-react';
+import { API_URL } from '../config';
 
 interface PropertyTransaction {
   id: string;
@@ -44,6 +45,95 @@ export default function Property() {
   const [partySearch, setPartySearch] = useState('');
   const [debouncedParty, setDebouncedParty] = useState('');
 
+  // Selection state
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+
+  // Analysis modal state
+  const [showAnalysisModal, setShowAnalysisModal] = useState(false);
+  const [analysisPrompt, setAnalysisPrompt] = useState('');
+  const [analysisResult, setAnalysisResult] = useState<string | null>(null);
+  const [analysisLoading, setAnalysisLoading] = useState(false);
+  const [promptLoading, setPromptLoading] = useState(false);
+
+  // Derived selection state
+  const allVisibleSelected = useMemo(
+    () => transactions.length > 0 && transactions.every((t) => selectedIds.has(t.id)),
+    [transactions, selectedIds]
+  );
+
+  const selectedCount = selectedIds.size;
+
+  const selectedTransactions = useMemo(
+    () => transactions.filter((t) => selectedIds.has(t.id)),
+    [transactions, selectedIds]
+  );
+
+  // Selection handlers
+  const toggleSelection = (id: string) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) {
+        next.delete(id);
+      } else {
+        next.add(id);
+      }
+      return next;
+    });
+  };
+
+  const toggleSelectAll = () => {
+    if (allVisibleSelected) {
+      setSelectedIds(new Set());
+    } else {
+      setSelectedIds(new Set(transactions.map((t) => t.id)));
+    }
+  };
+
+  // Analysis handlers
+  const openAnalysisModal = async () => {
+    setShowAnalysisModal(true);
+    setAnalysisResult(null);
+    setPromptLoading(true);
+    try {
+      const res = await axios.get(`${API_URL}/property-transactions/analyze/prompt`);
+      setAnalysisPrompt(res.data.prompt);
+    } catch (err) {
+      console.error('Failed to fetch prompt template', err);
+      setAnalysisPrompt('Analyze these property transactions:\n\n{{TRANSACTIONS}}');
+    } finally {
+      setPromptLoading(false);
+    }
+  };
+
+  const runAnalysis = async () => {
+    setAnalysisLoading(true);
+    setAnalysisResult(null);
+    try {
+      const res = await axios.post(`${API_URL}/property-transactions/analyze`, {
+        transactions: selectedTransactions.map((t) => ({
+          date: t.date,
+          type: t.type,
+          party: t.party,
+          property: t.property,
+          description: t.description,
+          amount: t.amount,
+        })),
+        prompt: analysisPrompt,
+      });
+      setAnalysisResult(res.data.analysis);
+    } catch (err: any) {
+      const message = err.response?.data?.error || 'Analysis failed';
+      setAnalysisResult(`**Error:** ${message}`);
+    } finally {
+      setAnalysisLoading(false);
+    }
+  };
+
+  const closeAnalysisModal = () => {
+    setShowAnalysisModal(false);
+    setAnalysisResult(null);
+  };
+
   // Debounce party search
   useEffect(() => {
     const timer = setTimeout(() => setDebouncedParty(partySearch), 300);
@@ -60,6 +150,7 @@ export default function Property() {
 
   // Fetch transactions when filters change
   useEffect(() => {
+    setSelectedIds(new Set());
     fetchTransactions(0);
   }, [startDate, endDate, selectedProperty, debouncedParty]);
 
@@ -199,6 +290,18 @@ export default function Property() {
           <table className="min-w-full divide-y divide-gray-200">
             <thead className="bg-gray-50">
               <tr>
+                <th className="px-3 py-3 text-center w-10">
+                  <button
+                    onClick={toggleSelectAll}
+                    className="text-gray-400 hover:text-gray-600"
+                  >
+                    {allVisibleSelected && transactions.length > 0 ? (
+                      <CheckSquare className="w-4 h-4" />
+                    ) : (
+                      <Square className="w-4 h-4" />
+                    )}
+                  </button>
+                </th>
                 <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
                   Date
                 </th>
@@ -221,7 +324,22 @@ export default function Property() {
             </thead>
             <tbody className="bg-white divide-y divide-gray-200">
               {transactions.map((txn) => (
-                <tr key={txn.id}>
+                <tr
+                  key={txn.id}
+                  className={selectedIds.has(txn.id) ? 'bg-indigo-50' : ''}
+                >
+                  <td className="px-3 py-4 text-center">
+                    <button
+                      onClick={() => toggleSelection(txn.id)}
+                      className="text-gray-400 hover:text-indigo-600"
+                    >
+                      {selectedIds.has(txn.id) ? (
+                        <CheckSquare className="w-4 h-4 text-indigo-600" />
+                      ) : (
+                        <Square className="w-4 h-4" />
+                      )}
+                    </button>
+                  </td>
                   <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
                     {formatDate(txn.date)}
                   </td>
@@ -268,6 +386,110 @@ export default function Property() {
           </div>
         )}
       </div>
+
+      {/* Floating Action Bar */}
+      {selectedCount > 0 && (
+        <div className="fixed bottom-6 left-1/2 transform -translate-x-1/2 bg-gray-900 text-white px-6 py-3 rounded-full shadow-lg flex items-center gap-4 z-50">
+          <span className="text-sm font-medium">
+            {selectedCount} transaction{selectedCount !== 1 ? 's' : ''} selected
+          </span>
+          <button
+            onClick={openAnalysisModal}
+            className="flex items-center gap-2 bg-indigo-500 hover:bg-indigo-600 px-4 py-1.5 rounded-full text-sm font-medium transition-colors"
+          >
+            <Sparkles className="w-4 h-4" />
+            Analyze
+          </button>
+          <button
+            onClick={() => setSelectedIds(new Set())}
+            className="text-gray-400 hover:text-white transition-colors"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
+      {/* Analysis Modal */}
+      {showAnalysisModal && (
+        <div className="fixed inset-0 bg-black bg-opacity-50 z-50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-xl shadow-2xl max-w-4xl w-full max-h-[90vh] flex flex-col">
+            {/* Modal Header */}
+            <div className="flex items-center justify-between px-6 py-4 border-b border-gray-200">
+              <h3 className="text-lg font-semibold flex items-center gap-2">
+                <Sparkles className="w-5 h-5 text-indigo-600" />
+                AI Transaction Analysis
+                <span className="text-sm font-normal text-gray-500">
+                  ({selectedCount} transaction{selectedCount !== 1 ? 's' : ''})
+                </span>
+              </h3>
+              <button
+                onClick={closeAnalysisModal}
+                className="text-gray-400 hover:text-gray-600"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Modal Body */}
+            <div className="flex-1 overflow-y-auto px-6 py-4 space-y-4">
+              {/* Prompt Section */}
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">
+                  Prompt
+                  <span className="text-gray-400 font-normal ml-1">(editable)</span>
+                </label>
+                {promptLoading ? (
+                  <div className="h-48 flex items-center justify-center bg-gray-50 rounded-lg border">
+                    <Loader2 className="w-5 h-5 animate-spin text-gray-400" />
+                  </div>
+                ) : (
+                  <textarea
+                    value={analysisPrompt}
+                    onChange={(e) => setAnalysisPrompt(e.target.value)}
+                    rows={10}
+                    className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm font-mono focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 resize-y"
+                    placeholder="Enter your analysis prompt..."
+                  />
+                )}
+                <p className="text-xs text-gray-400 mt-1">
+                  Use {'{{TRANSACTIONS}}'} as a placeholder for the selected transactions data.
+                </p>
+              </div>
+
+              {/* Run Button */}
+              <div className="flex justify-end">
+                <button
+                  onClick={runAnalysis}
+                  disabled={analysisLoading || promptLoading}
+                  className="flex items-center gap-2 px-6 py-2 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 disabled:opacity-50 transition-colors"
+                >
+                  {analysisLoading ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      Analyzing...
+                    </>
+                  ) : (
+                    <>
+                      <Sparkles className="w-4 h-4" />
+                      Run Analysis
+                    </>
+                  )}
+                </button>
+              </div>
+
+              {/* Results Section */}
+              {analysisResult && (
+                <div>
+                  <h4 className="text-sm font-medium text-gray-700 mb-2">Results</h4>
+                  <div className="prose prose-sm max-w-none bg-gray-50 rounded-lg p-6 border border-gray-200">
+                    <ReactMarkdown>{analysisResult}</ReactMarkdown>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

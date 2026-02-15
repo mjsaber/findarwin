@@ -11,6 +11,7 @@ import {
 } from 'chart.js';
 import { Pie, Bar } from 'react-chartjs-2';
 import axios from 'axios';
+import { API_URL } from '../config';
 
 ChartJS.register(
   CategoryScale,
@@ -21,8 +22,6 @@ ChartJS.register(
   Tooltip,
   Legend
 );
-
-const API_URL = 'http://localhost:3001';
 
 type Tab = 'categories' | 'recurring' | 'suspicious';
 type DatePreset = '1d' | '7d' | '30d' | '90d' | '1y' | 'all';
