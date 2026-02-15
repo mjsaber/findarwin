@@ -1,7 +1,8 @@
 import axios from 'axios';
 import prisma from '../prisma';
 
-const TWENTY_FOUR_HOURS_MS = 24 * 60 * 60 * 1000;
+// Use 23 hours to ensure daily syncs always create history even with slight timing variations
+const TWENTY_THREE_HOURS_MS = 23 * 60 * 60 * 1000;
 const COLD_START_DAYS = 60;
 const INCREMENTAL_DAYS = 7;
 
@@ -257,6 +258,9 @@ async function shouldRecordHistory(accountId: string): Promise<boolean> {
     return true;
   }
 
-  const twentyFourHoursAgo = new Date(Date.now() - TWENTY_FOUR_HOURS_MS);
-  return lastHistory.timestamp < twentyFourHoursAgo;
+  // Use 23 hours instead of 24 to handle timing jitter in daily cron jobs
+  // This ensures a sync at 10:00 AM today will always record history
+  // even if yesterday's sync was at 10:00:30 AM
+  const thresholdTime = new Date(Date.now() - TWENTY_THREE_HOURS_MS);
+  return lastHistory.timestamp < thresholdTime;
 }

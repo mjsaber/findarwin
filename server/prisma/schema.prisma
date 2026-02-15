@@ -16,7 +16,7 @@ model Label {
 }
 
 model Account {
-  id              String           @id @default(uuid())
+  id              String            @id @default(uuid())
   simpleFinId     String?
   institutionName String?
   accountName     String?
@@ -25,11 +25,12 @@ model Account {
   currency        String?
   lastUpdated     DateTime?
   labelId         String?
-  createdAt       DateTime         @default(now())
-  updatedAt       DateTime         @updatedAt
-  label           Label?           @relation(fields: [labelId], references: [id])
+  createdAt       DateTime          @default(now())
+  updatedAt       DateTime          @updatedAt
+  label           Label?            @relation(fields: [labelId], references: [id])
   history         BalanceHistory[]
   transactions    Transaction[]
+  recurringIncome RecurringIncome[]
 }
 
 model Transaction {
@@ -70,4 +71,46 @@ model SyncLog {
   error                 String?
   trigger               String   // "startup" | "scheduled" | "manual"
   createdAt             DateTime @default(now())
+}
+
+model RecurringIncome {
+  id              String    @id @default(uuid())
+  name            String
+  expectedAmount  Float
+  scheduleType    String    // "monthly" | "semi-monthly" | "bi-weekly" | "weekly"
+  payDay1         Int       // Day of month (1-31) for monthly/semi-monthly
+  payDay2         Int?      // Second day for semi-monthly
+  referenceDate   DateTime? // Anchor date for bi-weekly/weekly
+  sourceAccountId String
+  lastPaidDate    DateTime?
+  lastPaidAmount  Float?
+  isActive        Boolean   @default(true)
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+  sourceAccount   Account   @relation(fields: [sourceAccountId], references: [id], onDelete: Cascade)
+
+  @@index([sourceAccountId])
+  @@index([isActive])
+}
+
+model EarningsSettings {
+  id               String   @id @default(uuid())
+  selectedLabelIds String   // JSON array of label IDs
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+}
+
+model PropertyTransaction {
+  id          BigInt   @id // int64 hash of (date, type, party, property, description, amount)
+  date        DateTime
+  type        String   // "Cash In", "Cash Out", "Disbursement"
+  party       String
+  property    String
+  description String
+  amount      Float
+  createdAt   DateTime @default(now())
+
+  @@index([date])
+  @@index([property])
+  @@index([party])
 }

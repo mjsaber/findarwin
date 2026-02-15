@@ -4,7 +4,8 @@
   "main": "index.js",
   "scripts": {
     "test": "vitest",
-    "dev": "ts-node src/server.ts"
+    "dev": "DATABASE_URL=file:./prisma/test.db ts-node src/server.ts",
+    "start": "ts-node src/server.ts"
   },
   "prisma": {
     "seed": "ts-node prisma/seed.ts"
@@ -19,7 +20,8 @@
     "axios": "^1.13.2",
     "cors": "^2.8.5",
     "dotenv": "^17.2.3",
-    "express": "^5.2.1"
+    "express": "^5.2.1",
+    "puppeteer": "^24.37.3"
   },
   "devDependencies": {
     "@types/cors": "^2.8.19",

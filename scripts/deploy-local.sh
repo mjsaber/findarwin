@@ -3,11 +3,23 @@ set -e
 
 # Local deployment script for Findarwin
 # Builds and deploys the latest code to run locally
+# Usage: deploy-local.sh [--test|--prod]
+#   --test  Use test database (prisma/test.db) — default
+#   --prod  Use production database (prisma/prod.db)
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(dirname "$SCRIPT_DIR")"
 
-echo "=== Findarwin Local Deploy ==="
+# Parse mode argument (default: test)
+MODE="test"
+for arg in "$@"; do
+    case $arg in
+        --prod) MODE="prod" ;;
+        --test) MODE="test" ;;
+    esac
+done
+
+echo "=== Findarwin Local Deploy [${MODE} mode] ==="
 echo "Project root: $PROJECT_ROOT"
 echo ""
 
@@ -68,7 +80,11 @@ echo "Step 5: Starting servers..."
 
 # Start backend server in background
 cd "$PROJECT_ROOT/server"
-npm run dev > /tmp/findarwin-server.log 2>&1 &
+if [ "$MODE" = "prod" ]; then
+    npm start > /tmp/findarwin-server.log 2>&1 &
+else
+    npm run dev > /tmp/findarwin-server.log 2>&1 &
+fi
 SERVER_PID=$!
 echo "Server PID: $SERVER_PID (logs: /tmp/findarwin-server.log)"
 
@@ -97,9 +113,9 @@ else
 fi
 
 echo ""
-echo "=== Deploy Complete ==="
+echo "=== Deploy Complete [${MODE} mode] ==="
 echo "Frontend: http://localhost:5173"
-echo "Backend:  http://localhost:3001"
+echo "Backend:  http://localhost:3001 (${MODE})"
 echo ""
 echo "To view logs:"
 echo "  tail -f /tmp/findarwin-server.log"

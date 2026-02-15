@@ -1,11 +1,13 @@
 import { BrowserRouter, Routes, Route, Link, useLocation } from 'react-router-dom';
-import { LayoutDashboard, Settings as SettingsIcon, Link as LinkIcon, Tags, Receipt, BarChart3 } from 'lucide-react';
+import { LayoutDashboard, Settings as SettingsIcon, Link as LinkIcon, Tags, Receipt, BarChart3, TrendingUp, Building2 } from 'lucide-react';
 import Integration from './pages/Integration';
 import Dashboard from './pages/Dashboard';
 import SettingsPage from './pages/Settings';
 import Labels from './pages/Labels';
 import Transactions from './pages/Transactions';
 import Analysis from './pages/Analysis';
+import Earnings from './pages/Earnings';
+import Property from './pages/Property';
 
 function Layout({ children }: { children: React.ReactNode }) {
   const location = useLocation();
@@ -33,6 +35,10 @@ function Layout({ children }: { children: React.ReactNode }) {
                   <LayoutDashboard className="w-4 h-4 mr-2" />
                   Dashboard
                 </Link>
+                <Link to="/earnings" className={getLinkClass('/earnings')}>
+                  <TrendingUp className="w-4 h-4 mr-2" />
+                  Earnings
+                </Link>
                 <Link to="/transactions" className={getLinkClass('/transactions')}>
                   <Receipt className="w-4 h-4 mr-2" />
                   Transactions
@@ -40,6 +46,10 @@ function Layout({ children }: { children: React.ReactNode }) {
                 <Link to="/analysis" className={getLinkClass('/analysis')}>
                   <BarChart3 className="w-4 h-4 mr-2" />
                   Analysis
+                </Link>
+                <Link to="/property" className={getLinkClass('/property')}>
+                  <Building2 className="w-4 h-4 mr-2" />
+                  Property
                 </Link>
                 <Link to="/labels" className={getLinkClass('/labels')}>
                   <Tags className="w-4 h-4 mr-2" />
@@ -71,8 +81,10 @@ export default function App() {
       <Layout>
         <Routes>
           <Route path="/" element={<Dashboard />} />
+          <Route path="/earnings" element={<Earnings />} />
           <Route path="/transactions" element={<Transactions />} />
           <Route path="/analysis" element={<Analysis />} />
+          <Route path="/property" element={<Property />} />
           <Route path="/labels" element={<Labels />} />
           <Route path="/integration" element={<Integration />} />
           <Route path="/settings" element={<SettingsPage />} />

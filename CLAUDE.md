@@ -17,12 +17,18 @@ Findarwin is a financial aggregator that merges accounts from multiple banks/bro
 ### Backend (server/)
 ```bash
 npm install              # Install dependencies
-npm run dev              # Start dev server (port 3001)
+npm run dev              # Start dev server (port 3001) — uses TEST database (prisma/test.db)
+npm start                # Start prod server (port 3001) — uses PROD database (prisma/prod.db)
 npm test                 # Run tests with Vitest
 npx prisma migrate dev   # Apply migrations
 npx prisma generate      # Regenerate Prisma client
 npx prisma studio        # Open database browser
 ```
+
+**Server modes:**
+- **Test mode** (`npm run dev`): Uses `prisma/test.db`. Safe for development and testing — no risk to real data.
+- **Prod mode** (`npm start`): Uses `prisma/prod.db` from `.env`. Contains real financial data.
+- The server logs which mode it's running in on startup.
 
 ### Frontend (client/)
 ```bash
@@ -39,8 +45,10 @@ client/src/
 ├── App.tsx              # Main app with routing and layout
 ├── pages/
 │   ├── Dashboard.tsx    # Grouped balances with label selector (excludes "mortgage" by default)
+│   ├── Earnings.tsx     # Daily earned balance with ticking animation
 │   ├── Labels.tsx       # Label management and account assignment
 │   ├── Integration.tsx  # SimpleFIN sync interface
+│   ├── Property.tsx     # Property transactions from AppFolio (deduped, filterable)
 │   └── Transactions.tsx # Transaction list and analysis
 
 server/src/
@@ -51,7 +59,9 @@ server/src/
     ├── account.route.ts    # PATCH /accounts/:id (labelId assignment)
     ├── label.route.ts      # CRUD /labels + history endpoints
     ├── simplefin.route.ts  # SimpleFIN sync endpoints
-    └── transaction.route.ts # GET /transactions
+    ├── transaction.route.ts # GET /transactions
+    ├── earnings.route.ts   # Earnings balance and recurring income management
+    └── property-transaction.route.ts # Property transaction sync and listing
 ```
 
 ## Key API Endpoints
@@ -66,12 +76,35 @@ server/src/
 - `POST /simplefin/sync` - Sync accounts from SimpleFIN
 - `GET /transactions` - List transactions with filtering
 
+### Earnings Endpoints
+- `GET /earnings/balance` - Calculate real + accrued balance `?labelIds=id1,id2`
+- `GET /earnings/settings` - Get saved label selection
+- `PUT /earnings/settings` - Save label selection `{ selectedLabelIds: string[] }`
+- `GET /earnings/recurring-income` - List all recurring income records
+- `POST /earnings/recurring-income` - Create recurring income `{ name, expectedAmount, scheduleType, payDay1, payDay2?, sourceAccountId }`
+- `PATCH /earnings/recurring-income/:id` - Update recurring income
+- `DELETE /earnings/recurring-income/:id` - Delete recurring income
+- `POST /earnings/detect-income` - AI detect recurring income from Banking transactions `{ labelIds: string[] }`
+- `POST /earnings/check-resets` - Check for salary transactions and reset accrued amounts (called by daily cronjob)
+
+### Property Transaction Endpoints
+- `POST /property-transactions/sync` - Bulk insert property transactions `{ transactions: [...] }`
+- `GET /property-transactions` - List deduplicated transactions `?startDate&endDate&property&party&limit&offset`
+- `GET /property-transactions/filters` - Get distinct properties and parties for filter dropdowns
+
 ## Database Schema
 
-Core models: Account → BalanceHistory, Account → Transaction, Label → Account
+Core models: Account → BalanceHistory, Account → Transaction, Label → Account, Account → RecurringIncome
 
 Account organization:
 - `labelId`: Optional reference to Label for grouping accounts (e.g., "Retirement", "Emergency Fund")
+
+Earnings models:
+- `RecurringIncome`: Tracks expected recurring salary/income with schedule type (monthly, semi-monthly, bi-weekly, weekly), expected amount, pay days, and last paid info
+- `EarningsSettings`: Stores user's selected label IDs for balance calculation
+
+Property models:
+- `PropertyTransaction`: Property transactions from AppFolio. ID is a SHA-256 hash of `(date, type, party, property, description, amount)`. Duplicates are silently skipped on insert (`INSERT OR IGNORE`).
 
 ## Environment Variables (server/.env)
 

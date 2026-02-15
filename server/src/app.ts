@@ -6,6 +6,8 @@ import labelRoutes from './routes/label.route';
 import transactionRoutes from './routes/transaction.route';
 import syncRoutes from './routes/sync.route';
 import analysisRoutes from './routes/analysis.route';
+import earningsRoutes from './routes/earnings.route';
+import propertyTransactionRoutes from './routes/property-transaction.route';
 
 const app = express();
 
@@ -18,6 +20,8 @@ app.use('/labels', labelRoutes);
 app.use('/transactions', transactionRoutes);
 app.use('/api/sync', syncRoutes);
 app.use('/api/analysis', analysisRoutes);
+app.use('/earnings', earningsRoutes);
+app.use('/property-transactions', propertyTransactionRoutes);
 
 app.get('/health', (req, res) => {
   res.status(200).json({ status: 'ok' });
