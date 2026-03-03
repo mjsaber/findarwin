@@ -228,4 +228,56 @@ router.get('/', async (req, res) => {
   }
 });
 
+/**
+ * DELETE /property-transactions/:id
+ * Delete a single property transaction by ID
+ */
+router.delete('/:id', async (req, res) => {
+  const { id } = req.params;
+
+  if (!id) {
+    return res.status(400).json({ error: 'id is required' });
+  }
+
+  try {
+    const result = await prisma.$executeRawUnsafe(
+      `DELETE FROM PropertyTransaction WHERE id = ${id}`
+    );
+
+    if (result === 0) {
+      return res.status(404).json({ error: 'Transaction not found' });
+    }
+
+    res.json({ success: true, deletedId: id });
+  } catch (error: any) {
+    console.error('[PropertyTransaction] Delete failed:', error);
+    res.status(500).json({ error: 'Failed to delete transaction' });
+  }
+});
+
+/**
+ * POST /property-transactions/delete-batch
+ * Delete multiple property transactions by IDs
+ * Body: { ids: string[] }
+ */
+router.post('/delete-batch', async (req, res) => {
+  const { ids } = req.body;
+
+  if (!Array.isArray(ids) || ids.length === 0) {
+    return res.status(400).json({ error: 'ids must be a non-empty array of strings' });
+  }
+
+  try {
+    const placeholders = ids.map((id) => id.toString()).join(',');
+    const result = await prisma.$executeRawUnsafe(
+      `DELETE FROM PropertyTransaction WHERE id IN (${placeholders})`
+    );
+
+    res.json({ deleted: result, ids });
+  } catch (error: any) {
+    console.error('[PropertyTransaction] Batch delete failed:', error);
+    res.status(500).json({ error: 'Failed to delete transactions' });
+  }
+});
+
 export default router;

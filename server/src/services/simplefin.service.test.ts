@@ -1,5 +1,162 @@
 import { describe, it, expect, beforeAll, afterAll, vi, beforeEach, afterEach } from 'vitest';
+import axios, { AxiosError, AxiosHeaders } from 'axios';
 import prisma from '../prisma';
+import { syncAccounts } from './simplefin.service';
+
+// Only mock axios.get — keep AxiosError/AxiosHeaders real so instanceof checks work
+vi.mock('axios', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('axios')>();
+  return {
+    ...actual,
+    default: {
+      ...actual.default,
+      get: vi.fn(),
+    },
+  };
+});
+
+// Mock sleep to resolve immediately so retry tests don't wait
+vi.mock('./sleep', () => ({
+  sleep: vi.fn().mockResolvedValue(undefined),
+}));
+
+const mockedGet = vi.mocked(axios.get);
+
+function makeAxiosError(opts: {
+  status?: number;
+  statusText?: string;
+  code?: string;
+  data?: string;
+}): AxiosError {
+  const error = new AxiosError(
+    opts.code ? `Request failed: ${opts.code}` : `Request failed with status ${opts.status}`,
+    opts.code,
+  );
+  if (opts.status) {
+    error.response = {
+      status: opts.status,
+      statusText: opts.statusText || '',
+      data: opts.data || '',
+      headers: {},
+      config: { headers: new AxiosHeaders() },
+    };
+  }
+  return error;
+}
+
+describe('syncAccounts error handling and retry', () => {
+  const originalEnv = process.env.ACCESS_URL;
+
+  beforeEach(() => {
+    process.env.ACCESS_URL = 'https://user:pass@beta-bridge.simplefin.org/simplefin';
+    mockedGet.mockReset();
+  });
+
+  afterEach(() => {
+    if (originalEnv) {
+      process.env.ACCESS_URL = originalEnv;
+    } else {
+      delete process.env.ACCESS_URL;
+    }
+  });
+
+  it('should return descriptive error for HTTP 401', async () => {
+    mockedGet.mockRejectedValueOnce(
+      makeAxiosError({ status: 401, statusText: 'Unauthorized' })
+    );
+
+    const result = await syncAccounts();
+    expect(result.success).toBe(false);
+    expect(result.error).toContain('HTTP 401');
+    expect(result.error).toContain('Unauthorized');
+    expect(mockedGet).toHaveBeenCalledTimes(1);
+  });
+
+  it('should return descriptive error for timeout', async () => {
+    mockedGet.mockRejectedValue(
+      makeAxiosError({ code: 'ECONNABORTED' })
+    );
+
+    const result = await syncAccounts();
+    expect(result.success).toBe(false);
+    expect(result.error).toContain('timed out');
+    expect(result.error).toContain('60s');
+    expect(mockedGet).toHaveBeenCalledTimes(3);
+  });
+
+  it('should retry on 5xx errors up to 3 times', async () => {
+    mockedGet.mockRejectedValue(
+      makeAxiosError({ status: 503, statusText: 'Service Unavailable' })
+    );
+
+    const result = await syncAccounts();
+    expect(result.success).toBe(false);
+    expect(result.error).toContain('HTTP 503');
+    expect(mockedGet).toHaveBeenCalledTimes(3);
+  });
+
+  it('should succeed on retry after transient failure', async () => {
+    mockedGet
+      .mockRejectedValueOnce(makeAxiosError({ status: 502, statusText: 'Bad Gateway' }))
+      .mockResolvedValueOnce({
+        data: { accounts: [] },
+        status: 200,
+        statusText: 'OK',
+        headers: {},
+        config: { headers: new AxiosHeaders() },
+      });
+
+    const result = await syncAccounts();
+    expect(result.success).toBe(true);
+    expect(mockedGet).toHaveBeenCalledTimes(2);
+  });
+
+  it('should not retry on 4xx errors', async () => {
+    mockedGet.mockRejectedValueOnce(
+      makeAxiosError({ status: 403, statusText: 'Forbidden' })
+    );
+
+    const result = await syncAccounts();
+    expect(result.success).toBe(false);
+    expect(mockedGet).toHaveBeenCalledTimes(1);
+  });
+
+  it('should include response body snippet in error for HTTP errors', async () => {
+    mockedGet.mockRejectedValueOnce(
+      makeAxiosError({ status: 400, statusText: 'Bad Request', data: 'Invalid date parameter' })
+    );
+
+    const result = await syncAccounts();
+    expect(result.error).toContain('Invalid date parameter');
+  });
+
+  it('should set timeout on axios request', async () => {
+    mockedGet.mockResolvedValueOnce({
+      data: { accounts: [] },
+      status: 200,
+      statusText: 'OK',
+      headers: {},
+      config: { headers: new AxiosHeaders() },
+    });
+
+    await syncAccounts();
+    expect(mockedGet).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({ timeout: 60_000 })
+    );
+  });
+
+  it('should return descriptive error for network errors', async () => {
+    mockedGet.mockRejectedValue(
+      makeAxiosError({ code: 'ECONNRESET' })
+    );
+
+    const result = await syncAccounts();
+    expect(result.success).toBe(false);
+    expect(result.error).toContain('ECONNRESET');
+    expect(mockedGet).toHaveBeenCalledTimes(3);
+  });
+});
 
 // We'll test the deduplication logic directly
 describe('Sync Deduplication Logic', () => {

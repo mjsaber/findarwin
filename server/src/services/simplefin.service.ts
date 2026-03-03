@@ -1,10 +1,14 @@
-import axios from 'axios';
+import axios, { AxiosError } from 'axios';
 import prisma from '../prisma';
+import { sleep } from './sleep';
 
 // Use 23 hours to ensure daily syncs always create history even with slight timing variations
 const TWENTY_THREE_HOURS_MS = 23 * 60 * 60 * 1000;
 const COLD_START_DAYS = 60;
 const INCREMENTAL_DAYS = 7;
+const REQUEST_TIMEOUT_MS = 300_000;
+const MAX_RETRIES = 3;
+const RETRY_DELAYS_MS = [5_000, 15_000, 45_000];
 
 export interface SyncResult {
   success: boolean;
@@ -79,10 +83,9 @@ export async function syncAccounts(): Promise<SyncResult> {
 
     // Use explicit Authorization header to survive redirects
     const auth = Buffer.from(`${username}:${password}`).toString('base64');
-    const response = await axios.get(fetchUrl, {
-      headers: {
-        Authorization: `Basic ${auth}`,
-      },
+    const response = await fetchWithRetry(fetchUrl, {
+      headers: { Authorization: `Basic ${auth}` },
+      timeout: REQUEST_TIMEOUT_MS,
     });
     const data = response.data;
     const accounts: SimpleFINAccount[] = data.accounts;
@@ -170,7 +173,8 @@ export async function syncAccounts(): Promise<SyncResult> {
       transactionsUpdated,
     };
   } catch (error) {
-    console.error('[SimpleFIN] Sync Error:', error);
+    const errorMessage = formatSyncError(error);
+    console.error('[SimpleFIN] Sync Error:', errorMessage);
     return {
       success: false,
       count: 0,
@@ -178,9 +182,63 @@ export async function syncAccounts(): Promise<SyncResult> {
       historyRecordsSkipped: 0,
       transactionsCreated: 0,
       transactionsUpdated: 0,
-      error: 'Failed to sync with SimpleFIN',
+      error: errorMessage,
     };
   }
+}
+
+function isRetryable(error: unknown): boolean {
+  if (!(error instanceof AxiosError)) return false;
+  if (error.code === 'ECONNABORTED' || error.code === 'ETIMEDOUT' || error.code === 'ECONNRESET') {
+    return true;
+  }
+  const status = error.response?.status;
+  return status !== undefined && status >= 500;
+}
+
+async function fetchWithRetry(
+  url: string,
+  config: Parameters<typeof axios.get>[1]
+): ReturnType<typeof axios.get> {
+  for (let attempt = 0; attempt < MAX_RETRIES; attempt++) {
+    try {
+      return await axios.get(url, config);
+    } catch (error) {
+      const isLastAttempt = attempt === MAX_RETRIES - 1;
+      if (isLastAttempt || !isRetryable(error)) {
+        throw error;
+      }
+      const delay = RETRY_DELAYS_MS[attempt];
+      console.log(`[SimpleFIN] Request failed (attempt ${attempt + 1}/${MAX_RETRIES}), retrying in ${delay / 1000}s...`);
+      await sleep(delay);
+    }
+  }
+  // Unreachable, but satisfies TypeScript
+  throw new Error('Retry loop exited unexpectedly');
+}
+
+function formatSyncError(error: unknown): string {
+  if (error instanceof AxiosError) {
+    const status = error.response?.status;
+    const statusText = error.response?.statusText;
+    if (status) {
+      const body = typeof error.response?.data === 'string'
+        ? error.response.data.slice(0, 200)
+        : '';
+      return `SimpleFIN returned HTTP ${status} ${statusText || ''}${body ? `: ${body}` : ''}`;
+    }
+    if (error.code === 'ECONNABORTED') {
+      return `SimpleFIN request timed out after ${REQUEST_TIMEOUT_MS / 1000}s`;
+    }
+    if (error.code) {
+      return `SimpleFIN network error: ${error.code} — ${error.message}`;
+    }
+    return `SimpleFIN request failed: ${error.message}`;
+  }
+  if (error instanceof Error) {
+    return `SimpleFIN sync error: ${error.message}`;
+  }
+  return 'SimpleFIN sync failed with an unknown error';
 }
 
 async function calculateDateRange(): Promise<{ startDate: Date; endDate: Date }> {
