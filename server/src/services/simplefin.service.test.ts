@@ -80,7 +80,7 @@ describe('syncAccounts error handling and retry', () => {
     const result = await syncAccounts();
     expect(result.success).toBe(false);
     expect(result.error).toContain('timed out');
-    expect(result.error).toContain('60s');
+    expect(result.error).toContain('300s');
     expect(mockedGet).toHaveBeenCalledTimes(3);
   });
 
@@ -142,7 +142,7 @@ describe('syncAccounts error handling and retry', () => {
     await syncAccounts();
     expect(mockedGet).toHaveBeenCalledWith(
       expect.any(String),
-      expect.objectContaining({ timeout: 60_000 })
+      expect.objectContaining({ timeout: 300_000 })
     );
   });
 

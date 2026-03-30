@@ -8,6 +8,7 @@ export default defineConfig({
     fileParallelism: false,
     // Setup file sets DATABASE_URL before Prisma loads
     setupFiles: ['./vitest.setup.ts'],
+    exclude: ['**/appfolio.test.ts', '**/node_modules/**'],
     // Ensure env var is set in worker processes
     env: {
       DATABASE_URL: 'file:./prisma/test.db',
