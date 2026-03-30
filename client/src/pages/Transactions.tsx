@@ -73,6 +73,7 @@ export default function Transactions() {
   const [selectedPeriod, setSelectedPeriod] = useState<string | null>(null);
   const [periodTransactions, setPeriodTransactions] = useState<Transaction[] | null>(null);
   const [txTypeFilter, setTxTypeFilter] = useState<'all' | 'income' | 'spend'>('all');
+  const [searchQuery, setSearchQuery] = useState('');
   const tableRef = useRef<HTMLDivElement>(null);
   const limit = 50;
 
@@ -219,6 +220,7 @@ export default function Transactions() {
         ? prev.filter((id) => id !== accountId)
         : [...prev, accountId]
     );
+    setSearchQuery('');
     setOffset(0);
   };
 
@@ -228,6 +230,7 @@ export default function Transactions() {
     } else {
       setSelectedAccountIds(accounts.map((a) => a.id));
     }
+    setSearchQuery('');
     setOffset(0);
   };
 
@@ -295,6 +298,7 @@ export default function Transactions() {
       const period = trends[index]?.period;
       if (!period) return;
 
+      setSearchQuery('');
       if (selectedPeriod === period) {
         setSelectedPeriod(null);
         setTxTypeFilter('all');
@@ -360,8 +364,17 @@ export default function Transactions() {
       filtered = [...filtered].sort((a, b) => Math.abs(b.amount) - Math.abs(a.amount));
     }
 
+    if (searchQuery.trim()) {
+      const query = searchQuery.trim().toLowerCase();
+      filtered = filtered.filter((txn) =>
+        txn.description.toLowerCase().includes(query) ||
+        txn.accountName.toLowerCase().includes(query) ||
+        formatCurrency(txn.amount).toLowerCase().includes(query)
+      );
+    }
+
     return filtered;
-  }, [transactions, periodTransactions, selectedPeriod, txTypeFilter]);
+  }, [transactions, periodTransactions, selectedPeriod, txTypeFilter, searchQuery]);
 
   const baseTransactions = selectedPeriod && periodTransactions ? periodTransactions : transactions;
   const incomeCount = useMemo(
@@ -422,6 +435,7 @@ export default function Transactions() {
               value={datePreset}
               onChange={(e) => {
                 setDatePreset(e.target.value as DatePreset);
+                setSearchQuery('');
                 setOffset(0);
               }}
               className="border rounded px-3 py-1.5 text-sm"
@@ -495,10 +509,31 @@ export default function Transactions() {
       {/* Transaction List */}
       <div ref={tableRef} className="bg-white shadow rounded-lg overflow-hidden">
         <div className="px-6 py-4 border-b border-gray-200">
-          <div className="flex justify-between items-center">
-            <h3 className="text-lg font-medium">
-              Transactions ({summary?.transactionCount || 0})
+          <div className="flex justify-between items-center gap-4">
+            <h3 className="text-lg font-medium whitespace-nowrap">
+              Transactions{' '}
+              ({searchQuery.trim()
+                ? `${filteredTransactions.length} of ${summary?.transactionCount || 0}`
+                : summary?.transactionCount || 0})
             </h3>
+            <div className="relative w-64">
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search description, account, amount..."
+                className="w-full border rounded px-3 py-1.5 text-sm pr-8"
+              />
+              {searchQuery && (
+                <button
+                  onClick={() => setSearchQuery('')}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 text-sm"
+                  aria-label="Clear search"
+                >
+                  &times;
+                </button>
+              )}
+            </div>
             <div className="flex gap-1">
               {([
                 { key: 'all' as const, label: 'All', count: baseTransactions.length },
@@ -602,7 +637,9 @@ export default function Transactions() {
         {/* Empty State */}
         {!loading && filteredTransactions.length === 0 && (
           <div className="px-6 py-12 text-center text-gray-500">
-            {selectedPeriod || txTypeFilter !== 'all'
+            {searchQuery.trim()
+              ? `No transactions matching "${searchQuery.trim()}".`
+              : selectedPeriod || txTypeFilter !== 'all'
               ? 'No transactions match the current filters.'
               : 'No transactions found. Try adjusting your filters or sync your accounts.'}
           </div>
