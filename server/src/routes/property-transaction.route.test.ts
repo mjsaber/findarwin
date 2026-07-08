@@ -2,6 +2,8 @@ import request from 'supertest';
 import app from '../app';
 import prisma from '../prisma';
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { __setAiProviderForTests } from '../services/ai.provider';
+import { propertyTransactionHash } from './property-transaction.route';
 
 describe('Property Transaction Endpoints', () => {
   beforeAll(async () => {
@@ -245,6 +247,18 @@ describe('Property Transaction Endpoints', () => {
   });
 
   describe('POST /property-transactions/analyze', () => {
+    // Inject a fake AI provider so the AI path is deterministic (no network),
+    // and so validation (which runs after the isAIEnabled gate) is reachable.
+    beforeAll(() => {
+      __setAiProviderForTests({
+        generateText: async () => '## Analysis\n\nNo red flags found.',
+      });
+    });
+    afterAll(() => {
+      // Restore the global test default (AI off).
+      __setAiProviderForTests(null);
+    });
+
     it('should reject empty transactions array', async () => {
       const res = await request(app)
         .post('/property-transactions/analyze')
@@ -281,11 +295,131 @@ describe('Property Transaction Endpoints', () => {
           ],
         });
 
-      // 503 if no API key, 200 if AI is configured
-      expect([200, 503]).toContain(res.status);
-      if (res.status === 200) {
-        expect(typeof res.body.analysis).toBe('string');
-      }
+      // Fake provider is injected, so AI is "enabled" and returns canned text.
+      expect(res.status).toBe(200);
+      expect(typeof res.body.analysis).toBe('string');
+      expect(res.body.analysis).toContain('Analysis');
     }, 30000);
+  });
+
+  describe('propertyTransactionHash (dedup id)', () => {
+    const SIGNED_64_MAX = (1n << 63n) - 1n;
+
+    it('always produces an id within SQLite signed-64 range', () => {
+      for (let i = 0; i < 1000; i++) {
+        const id = propertyTransactionHash({
+          date: `2026-01-${(i % 28) + 1}`,
+          type: 'Cash In',
+          party: `Party ${i}`,
+          property: 'X',
+          description: `desc ${i}`,
+          amount: i * 1.07,
+        });
+        expect(id).toBeGreaterThanOrEqual(0n);
+        expect(id).toBeLessThanOrEqual(SIGNED_64_MAX);
+      }
+    });
+
+    it('is reproducible whether date is a string or a Date', () => {
+      const base = {
+        type: 'Cash In',
+        party: 'Tenant',
+        property: '1 Main',
+        description: 'Rent',
+        amount: 1000,
+      };
+      expect(propertyTransactionHash({ ...base, date: '2026-01-15' })).toBe(
+        propertyTransactionHash({ ...base, date: new Date('2026-01-15') })
+      );
+    });
+
+    it('changes when any field changes', () => {
+      const base = {
+        date: '2026-01-15',
+        type: 'Cash In',
+        party: 'Tenant',
+        property: '1 Main',
+        description: 'Rent',
+        amount: 1000,
+      };
+      expect(propertyTransactionHash(base)).not.toBe(
+        propertyTransactionHash({ ...base, amount: 1001 })
+      );
+    });
+  });
+
+  describe('DELETE endpoints (security + behavior)', () => {
+    beforeEach(async () => {
+      await prisma.propertyTransaction.deleteMany();
+      await prisma.propertyTransaction.create({
+        data: {
+          id: 111n,
+          date: new Date('2026-01-10'),
+          type: 'Cash In',
+          party: 'Tenant A',
+          property: '1 Main St',
+          description: 'Rent',
+          amount: 1000,
+        },
+      });
+      await prisma.propertyTransaction.create({
+        data: {
+          id: 222n,
+          date: new Date('2026-01-11'),
+          type: 'Cash Out',
+          party: 'Vendor B',
+          property: '1 Main St',
+          description: 'Repair',
+          amount: -200,
+        },
+      });
+    });
+
+    it('deletes a single transaction by valid id', async () => {
+      const res = await request(app).delete('/property-transactions/111');
+      expect(res.status).toBe(200);
+      expect(res.body.success).toBe(true);
+      expect(await prisma.propertyTransaction.count()).toBe(1);
+    });
+
+    it('returns 404 for a non-existent numeric id', async () => {
+      const res = await request(app).delete('/property-transactions/999999');
+      expect(res.status).toBe(404);
+      expect(await prisma.propertyTransaction.count()).toBe(2);
+    });
+
+    it('rejects SQL injection in DELETE /:id without deleting anything', async () => {
+      const res = await request(app).delete(
+        `/property-transactions/${encodeURIComponent('111 OR 1=1')}`
+      );
+      expect(res.status).toBe(400);
+      // Both rows must survive — injection must not mass-delete.
+      expect(await prisma.propertyTransaction.count()).toBe(2);
+    });
+
+    it('batch-deletes by valid ids', async () => {
+      const res = await request(app)
+        .post('/property-transactions/delete-batch')
+        .send({ ids: ['111', '222'] });
+      expect(res.status).toBe(200);
+      expect(res.body.deleted).toBe(2);
+      expect(await prisma.propertyTransaction.count()).toBe(0);
+    });
+
+    it('rejects SQL injection in delete-batch without deleting anything', async () => {
+      const res = await request(app)
+        .post('/property-transactions/delete-batch')
+        .send({ ids: ['1) OR (1=1'] });
+      expect(res.status).toBe(400);
+      expect(await prisma.propertyTransaction.count()).toBe(2);
+    });
+
+    it('rejects a non-array ids body', async () => {
+      const res = await request(app)
+        .post('/property-transactions/delete-batch')
+        .send({ ids: 'not-an-array' });
+      expect(res.status).toBe(400);
+      expect(await prisma.propertyTransaction.count()).toBe(2);
+    });
   });
 });

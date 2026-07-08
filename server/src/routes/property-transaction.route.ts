@@ -5,17 +5,55 @@ import { isAIEnabled, analyzePropertyTransactionsAI, getPropertyAnalyzePromptTem
 
 const router = Router();
 
-function hashTransaction(t: {
-  date: string;
+/**
+ * Parse an untrusted id into a bigint, or null if it isn't a plain integer.
+ * Guards the delete endpoints against SQL injection: only strict decimal
+ * integer STRINGS (optionally signed) are accepted. Numbers are rejected — the
+ * API contract sends ids as strings, and JSON numbers above MAX_SAFE_INTEGER
+ * would already be rounded (these ids are 63-bit), so a number could target the
+ * wrong row.
+ */
+function parseTransactionId(raw: unknown): bigint | null {
+  if (typeof raw !== 'string') return null;
+  const str = raw.trim();
+  if (!/^-?\d+$/.test(str)) return null;
+  try {
+    return BigInt(str);
+  } catch {
+    return null;
+  }
+}
+
+// Keep 63 bits so the id always fits SQLite's signed-64 INTEGER. The old code
+// used a full 64-bit hash, which overflowed and was silently coerced to a
+// lossy REAL for ~half of all rows (see repair-property-ids script).
+const SIGNED_64_MASK = (1n << 63n) - 1n;
+
+/**
+ * Canonical string form of a transaction's fields for content-based dedup.
+ * Exported so the repair script recomputes ids identically from stored rows.
+ * Normalizes date to ISO and trims/normalizes text + amount so the hash is
+ * reproducible whether the input date is a string or a Date.
+ */
+export function propertyTransactionHash(t: {
+  date: string | Date;
   type: string;
   party: string;
   property: string;
   description: string;
   amount: number;
 }): bigint {
-  const key = `${t.date}|${t.type}|${t.party}|${t.property}|${t.description}|${t.amount}`;
+  const iso = (t.date instanceof Date ? t.date : new Date(t.date)).toISOString();
+  const key = [
+    iso,
+    t.type.trim(),
+    t.party.trim(),
+    t.property.trim(),
+    t.description.trim(),
+    t.amount.toFixed(2),
+  ].join('|');
   const hex = createHash('sha256').update(key).digest('hex').slice(0, 16);
-  return BigInt('0x' + hex);
+  return BigInt('0x' + hex) & SIGNED_64_MASK;
 }
 
 /**
@@ -57,14 +95,31 @@ router.post('/sync', async (req, res) => {
 
     for (let i = 0; i < transactions.length; i++) {
       const t = transactions[i];
-      const id = hashTransaction(t);
-      const date = new Date(t.date);
-      const result = await prisma.$executeRawUnsafe(
-        `INSERT OR IGNORE INTO PropertyTransaction (id, date, type, party, property, description, amount, createdAt) VALUES (${id.toString()}, ?, ?, ?, ?, ?, ?, datetime('now'))`,
-        date, t.type, t.party, t.property, t.description, t.amount
-      );
-      const wasInserted = result > 0;
-      if (wasInserted) inserted++;
+      const id = propertyTransactionHash(t);
+      // Parameterized insert-or-ignore via Prisma: create, and treat a unique
+      // (P2002) conflict as a skipped duplicate. No SQL string interpolation.
+      let wasInserted: boolean;
+      try {
+        await prisma.propertyTransaction.create({
+          data: {
+            id,
+            date: new Date(t.date),
+            type: t.type,
+            party: t.party,
+            property: t.property,
+            description: t.description,
+            amount: t.amount,
+          },
+        });
+        wasInserted = true;
+        inserted++;
+      } catch (e: any) {
+        if (e?.code === 'P2002') {
+          wasInserted = false;
+        } else {
+          throw e;
+        }
+      }
       results.push({ index: i, status: wasInserted ? 'inserted' : 'skipped', id: id.toString() });
     }
 
@@ -188,7 +243,9 @@ router.get('/', async (req, res) => {
     const total = Number(countResult[0].count);
 
     const transactions = await prisma.$queryRawUnsafe<any[]>(
-      `SELECT * FROM PropertyTransaction ${whereSQL} ORDER BY date DESC, createdAt DESC LIMIT ? OFFSET ?`,
+      // id is the unique final tiebreaker so pagination is stable across pages
+      // (date+createdAt alone collide for same-second bulk inserts → dup/skip).
+      `SELECT * FROM PropertyTransaction ${whereSQL} ORDER BY date DESC, createdAt DESC, id DESC LIMIT ? OFFSET ?`,
       ...params,
       limit,
       offset
@@ -235,16 +292,18 @@ router.get('/', async (req, res) => {
 router.delete('/:id', async (req, res) => {
   const { id } = req.params;
 
-  if (!id) {
-    return res.status(400).json({ error: 'id is required' });
+  const parsedId = parseTransactionId(id);
+  if (parsedId === null) {
+    return res.status(400).json({ error: 'id must be a valid integer' });
   }
 
   try {
-    const result = await prisma.$executeRawUnsafe(
-      `DELETE FROM PropertyTransaction WHERE id = ${id}`
-    );
+    // Parameterized delete via Prisma — no string interpolation into SQL.
+    const result = await prisma.propertyTransaction.deleteMany({
+      where: { id: parsedId },
+    });
 
-    if (result === 0) {
+    if (result.count === 0) {
       return res.status(404).json({ error: 'Transaction not found' });
     }
 
@@ -267,13 +326,24 @@ router.post('/delete-batch', async (req, res) => {
     return res.status(400).json({ error: 'ids must be a non-empty array of strings' });
   }
 
-  try {
-    const placeholders = ids.map((id) => id.toString()).join(',');
-    const result = await prisma.$executeRawUnsafe(
-      `DELETE FROM PropertyTransaction WHERE id IN (${placeholders})`
-    );
+  // Validate every id up front; reject the whole batch if any is malformed so
+  // no untrusted value ever reaches the query.
+  const parsedIds: bigint[] = [];
+  for (const id of ids) {
+    const parsed = parseTransactionId(id);
+    if (parsed === null) {
+      return res.status(400).json({ error: 'ids must all be valid integers' });
+    }
+    parsedIds.push(parsed);
+  }
 
-    res.json({ deleted: result, ids });
+  try {
+    // Parameterized delete via Prisma — no string interpolation into SQL.
+    const result = await prisma.propertyTransaction.deleteMany({
+      where: { id: { in: parsedIds } },
+    });
+
+    res.json({ deleted: result.count, ids });
   } catch (error: any) {
     console.error('[PropertyTransaction] Batch delete failed:', error);
     res.status(500).json({ error: 'Failed to delete transactions' });
