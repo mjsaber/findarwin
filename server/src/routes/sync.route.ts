@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { syncAccounts } from '../services/simplefin.service';
+import { runSyncAndLog } from '../services/sync-runner';
 import { shouldSkipSync } from '../scheduler';
 import prisma from '../prisma';
 
@@ -27,19 +27,7 @@ router.post('/', async (req, res) => {
   }
 
   try {
-    const result = await syncAccounts();
-
-    // Log to SyncLog
-    await prisma.syncLog.create({
-      data: {
-        success: result.success,
-        accountsUpdated: result.count,
-        historyRecordsCreated: result.historyRecordsCreated,
-        transactionsCreated: result.transactionsCreated,
-        error: result.error,
-        trigger,
-      },
-    });
+    const result = await runSyncAndLog(trigger);
 
     if (result.success) {
       res.json({
@@ -48,6 +36,7 @@ router.post('/', async (req, res) => {
         historyRecordsCreated: result.historyRecordsCreated,
         transactionsCreated: result.transactionsCreated,
         timestamp: new Date().toISOString(),
+        ...(result.partialErrors ? { partialErrors: result.partialErrors } : {}),
       });
     } else {
       res.status(500).json({

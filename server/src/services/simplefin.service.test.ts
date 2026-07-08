@@ -2,6 +2,7 @@ import { describe, it, expect, beforeAll, afterAll, vi, beforeEach, afterEach } 
 import axios, { AxiosError, AxiosHeaders } from 'axios';
 import prisma from '../prisma';
 import { syncAccounts } from './simplefin.service';
+import { runSyncAndLog } from './sync-runner';
 
 // Only mock axios.get — keep AxiosError/AxiosHeaders real so instanceof checks work
 vi.mock('axios', async (importOriginal) => {
@@ -155,6 +156,88 @@ describe('syncAccounts error handling and retry', () => {
     expect(result.success).toBe(false);
     expect(result.error).toContain('ECONNRESET');
     expect(mockedGet).toHaveBeenCalledTimes(3);
+  });
+});
+
+describe('syncAccounts account dedup + partial errors', () => {
+  const originalEnv = process.env.ACCESS_URL;
+  const nowSec = Math.floor(Date.now() / 1000);
+
+  function okResponse(body: any) {
+    return {
+      data: body,
+      status: 200,
+      statusText: 'OK',
+      headers: {},
+      config: { headers: new AxiosHeaders() },
+    };
+  }
+
+  const oneAccount = {
+    accounts: [
+      {
+        id: 'acc-unique-1',
+        name: 'Checking',
+        balance: '100.00',
+        'balance-date': nowSec,
+        currency: 'USD',
+        org: { name: 'Test Bank' },
+        transactions: [],
+      },
+    ],
+  };
+
+  beforeEach(async () => {
+    process.env.ACCESS_URL = 'https://user:pass@beta-bridge.simplefin.org/simplefin';
+    mockedGet.mockReset();
+    await prisma.syncLog.deleteMany();
+    await prisma.transaction.deleteMany();
+    await prisma.balanceHistory.deleteMany();
+    await prisma.account.deleteMany();
+  });
+
+  afterEach(() => {
+    if (originalEnv) process.env.ACCESS_URL = originalEnv;
+    else delete process.env.ACCESS_URL;
+  });
+
+  it('does not create duplicate accounts when synced twice with the same simpleFinId', async () => {
+    mockedGet.mockResolvedValue(okResponse(oneAccount));
+
+    const first = await syncAccounts();
+    expect(first.success).toBe(true);
+    expect(first.count).toBe(1);
+
+    const second = await syncAccounts();
+    expect(second.success).toBe(true);
+
+    const accounts = await prisma.account.findMany({ where: { simpleFinId: 'acc-unique-1' } });
+    expect(accounts).toHaveLength(1);
+    expect(accounts[0].balance).toBe(100);
+  });
+
+  it('surfaces SimpleFIN top-level errors[] as partialErrors', async () => {
+    mockedGet.mockResolvedValue(
+      okResponse({ accounts: [], errors: ['Connection to Test Bank may need attention'] })
+    );
+
+    const result = await syncAccounts();
+    expect(result.success).toBe(true);
+    expect(result.partialErrors).toBeDefined();
+    expect(result.partialErrors).toContain('Connection to Test Bank may need attention');
+  });
+
+  it('runSyncAndLog writes a SyncLog row (shared path for both endpoints)', async () => {
+    mockedGet.mockResolvedValue(okResponse(oneAccount));
+
+    const result = await runSyncAndLog('manual');
+    expect(result.success).toBe(true);
+
+    const logs = await prisma.syncLog.findMany();
+    expect(logs).toHaveLength(1);
+    expect(logs[0].success).toBe(true);
+    expect(logs[0].trigger).toBe('manual');
+    expect(logs[0].accountsUpdated).toBe(1);
   });
 });
 

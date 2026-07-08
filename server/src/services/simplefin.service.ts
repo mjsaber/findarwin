@@ -1,4 +1,4 @@
-import axios, { AxiosError } from 'axios';
+import axios, { AxiosError, AxiosResponse } from 'axios';
 import prisma from '../prisma';
 import { sleep } from './sleep';
 
@@ -18,6 +18,8 @@ export interface SyncResult {
   transactionsCreated: number;
   transactionsUpdated: number;
   error?: string;
+  /** Non-fatal per-institution errors reported by SimpleFIN (errors[]). */
+  partialErrors?: string[];
 }
 
 interface SimpleFINTransaction {
@@ -37,7 +39,22 @@ interface SimpleFINAccount {
   transactions?: SimpleFINTransaction[];
 }
 
-export async function syncAccounts(): Promise<SyncResult> {
+// In-process lock: serialize concurrent syncs so two overlapping calls (e.g.
+// the two sync endpoints, or a startup + manual sync) can never race to create
+// duplicate accounts. Concurrent callers share the single in-flight run.
+let syncInProgress: Promise<SyncResult> | null = null;
+
+export function syncAccounts(): Promise<SyncResult> {
+  if (syncInProgress) {
+    return syncInProgress;
+  }
+  syncInProgress = doSyncAccounts().finally(() => {
+    syncInProgress = null;
+  });
+  return syncInProgress;
+}
+
+async function doSyncAccounts(): Promise<SyncResult> {
   const accessUrl = process.env.ACCESS_URL;
 
   if (!accessUrl) {
@@ -90,6 +107,16 @@ export async function syncAccounts(): Promise<SyncResult> {
     const data = response.data;
     const accounts: SimpleFINAccount[] = data.accounts;
 
+    // SimpleFIN returns HTTP 200 with a top-level errors[] when an institution
+    // needs attention (its balance may be stale/absent). Surface these instead
+    // of reporting a clean success.
+    const partialErrors: string[] = Array.isArray(data.errors)
+      ? data.errors.map((e: unknown) => String(e))
+      : [];
+    if (partialErrors.length > 0) {
+      console.warn('[SimpleFIN] Partial errors from bridge:', partialErrors);
+    }
+
     let historyRecordsCreated = 0;
     let historyRecordsSkipped = 0;
     let transactionsCreated = 0;
@@ -100,39 +127,26 @@ export async function syncAccounts(): Promise<SyncResult> {
       const balance = parseFloat(acc.balance);
       const balanceDate = new Date(acc['balance-date'] * 1000);
 
-      // Check if account already exists
-      const existing = await prisma.account.findFirst({
+      // Race-safe dedup: upsert on the unique simpleFinId. Even if two syncs
+      // overlap, the unique constraint guarantees one account row per id.
+      const account = await prisma.account.upsert({
         where: { simpleFinId: acc.id },
+        create: {
+          simpleFinId: acc.id,
+          accountName: acc.name,
+          institutionName: acc.org.name,
+          type: 'depository',
+          balance: balance,
+          currency: acc.currency,
+          lastUpdated: balanceDate,
+        },
+        update: {
+          balance: balance,
+          lastUpdated: balanceDate,
+        },
       });
-
-      let accountId = '';
-
-      if (existing) {
-        // Update existing account with latest balance
-        await prisma.account.update({
-          where: { id: existing.id },
-          data: {
-            balance: balance,
-            lastUpdated: balanceDate,
-          },
-        });
-        accountId = existing.id;
-        syncedAccounts.push(existing);
-      } else {
-        const newAcc = await prisma.account.create({
-          data: {
-            simpleFinId: acc.id,
-            accountName: acc.name,
-            institutionName: acc.org.name,
-            type: 'depository',
-            balance: balance,
-            currency: acc.currency,
-            lastUpdated: balanceDate,
-          },
-        });
-        accountId = newAcc.id;
-        syncedAccounts.push(newAcc);
-      }
+      const accountId = account.id;
+      syncedAccounts.push(account);
 
       // Check if we should create history (24h deduplication)
       const shouldCreateHistory = await shouldRecordHistory(accountId);
@@ -171,6 +185,7 @@ export async function syncAccounts(): Promise<SyncResult> {
       historyRecordsSkipped,
       transactionsCreated,
       transactionsUpdated,
+      ...(partialErrors.length > 0 ? { partialErrors } : {}),
     };
   } catch (error) {
     const errorMessage = formatSyncError(error);
@@ -199,7 +214,7 @@ function isRetryable(error: unknown): boolean {
 async function fetchWithRetry(
   url: string,
   config: Parameters<typeof axios.get>[1]
-): ReturnType<typeof axios.get> {
+): Promise<AxiosResponse> {
   for (let attempt = 0; attempt < MAX_RETRIES; attempt++) {
     try {
       return await axios.get(url, config);

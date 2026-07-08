@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { syncAccounts } from '../services/simplefin.service';
+import { runSyncAndLog } from '../services/sync-runner';
 
 const router = Router();
 
@@ -26,7 +26,7 @@ router.post('/setup-url', async (req, res) => {
 
 // Sync data from SimpleFIN
 router.post('/sync', async (req, res) => {
-  const result = await syncAccounts();
+  const result = await runSyncAndLog('manual');
 
   if (!result.success) {
     return res.status(500).json({ error: result.error });
@@ -39,6 +39,7 @@ router.post('/sync', async (req, res) => {
     historyRecordsSkipped: result.historyRecordsSkipped,
     transactionsCreated: result.transactionsCreated,
     transactionsUpdated: result.transactionsUpdated,
+    ...(result.partialErrors ? { partialErrors: result.partialErrors } : {}),
   });
 });
 

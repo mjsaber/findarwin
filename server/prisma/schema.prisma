@@ -17,7 +17,7 @@ model Label {
 
 model Account {
   id              String            @id @default(uuid())
-  simpleFinId     String?
+  simpleFinId     String?           @unique
   institutionName String?
   accountName     String?
   type            String?
