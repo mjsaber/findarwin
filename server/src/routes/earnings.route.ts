@@ -193,13 +193,15 @@ router.put('/settings', async (req, res) => {
   }
 
   try {
-    // Upsert settings (delete existing and create new)
-    await prisma.earningsSettings.deleteMany();
-    const settings = await prisma.earningsSettings.create({
-      data: {
-        selectedLabelIds: JSON.stringify(selectedLabelIds),
-      },
-    });
+    // Upsert settings atomically so a concurrent read never sees zero rows.
+    const [, settings] = await prisma.$transaction([
+      prisma.earningsSettings.deleteMany(),
+      prisma.earningsSettings.create({
+        data: {
+          selectedLabelIds: JSON.stringify(selectedLabelIds),
+        },
+      }),
+    ]);
     res.json({
       selectedLabelIds: JSON.parse(settings.selectedLabelIds),
     });
@@ -315,9 +317,14 @@ router.get('/balance', async (req, res) => {
       realBalance = accounts.reduce((sum, acc) => sum + (acc.balance || 0), 0);
     }
 
-    // Get active recurring income
+    // Get active recurring income, scoped to the SELECTED labels' accounts so
+    // accrued earnings match the same account set as realBalance. (Previously
+    // this summed accrual from every active income regardless of selection.)
     const recurringIncomes = await prisma.recurringIncome.findMany({
-      where: { isActive: true },
+      where: {
+        isActive: true,
+        sourceAccount: { labelId: { in: labelIds } },
+      },
       include: {
         sourceAccount: {
           select: { accountName: true },
@@ -603,14 +610,21 @@ router.post('/detect-income', async (req, res) => {
       let scheduleType: string;
       let payDay1: number;
       let payDay2: number | null = null;
+      // For weekly/bi-weekly the schedule is driven by referenceDate, not a
+      // day-of-month. Anchor it to the most recent transaction.
+      let referenceDate: Date | null = null;
+      const lastDate = new Date(dates[dates.length - 1]);
 
       if (avgGap < 10) {
         scheduleType = 'weekly';
-        payDay1 = new Date(dates[dates.length - 1]).getDay();
+        // payDay1 must be a valid 1–31 (schema/validation); the real cadence
+        // comes from referenceDate. Use the day-of-month of the last pay.
+        payDay1 = lastDate.getUTCDate();
+        referenceDate = lastDate;
       } else if (avgGap < 20) {
         // Could be semi-monthly or bi-weekly
         // Check if days of month are consistent
-        const daysOfMonth = txns.map((t) => new Date(t.postedAt).getDate());
+        const daysOfMonth = txns.map((t) => new Date(t.postedAt).getUTCDate());
         const uniqueDays = [...new Set(daysOfMonth)].sort((a, b) => a - b);
 
         if (uniqueDays.length <= 2) {
@@ -619,11 +633,12 @@ router.post('/detect-income', async (req, res) => {
           payDay2 = uniqueDays[1] || null;
         } else {
           scheduleType = 'bi-weekly';
-          payDay1 = new Date(dates[dates.length - 1]).getDay();
+          payDay1 = lastDate.getUTCDate();
+          referenceDate = lastDate;
         }
       } else if (avgGap < 45) {
         scheduleType = 'monthly';
-        const daysOfMonth = txns.map((t) => new Date(t.postedAt).getDate());
+        const daysOfMonth = txns.map((t) => new Date(t.postedAt).getUTCDate());
         payDay1 = Math.round(daysOfMonth.reduce((a, b) => a + b, 0) / daysOfMonth.length);
       } else {
         continue; // Skip quarterly/yearly patterns
@@ -635,6 +650,7 @@ router.post('/detect-income', async (req, res) => {
         scheduleType,
         payDay1,
         payDay2,
+        referenceDate,
         sourceAccountId: txns[0].accountId,
         occurrences: txns.length,
         confidence: Math.min(0.95, 0.6 + txns.length * 0.1),

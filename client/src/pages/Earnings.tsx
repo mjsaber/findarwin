@@ -52,6 +52,7 @@ interface DetectedCandidate {
   scheduleType: string;
   payDay1: number;
   payDay2: number | null;
+  referenceDate: string | null;
   sourceAccountId: string;
   occurrences: number;
   confidence: number;
@@ -133,6 +134,10 @@ export default function Earnings() {
     };
 
     fetchBalance();
+    // Periodically re-sync with the server's authoritative (capped, whole-day)
+    // balance so the smooth client ticker can't drift away from reality.
+    const refetch = setInterval(fetchBalance, 60_000);
+    return () => clearInterval(refetch);
   }, [selectedLabelIds, recurringIncomes]);
 
   // Calculate total daily rate for ticking
@@ -176,7 +181,12 @@ export default function Earnings() {
 
       const { baseBalance, perSecondRate, startTime } = tickingRef.current;
       const secondsElapsed = (Date.now() - startTime) / 1000;
-      const currentBalance = baseBalance + (perSecondRate * secondsElapsed);
+      // Cap the smooth interpolation at one day's accrual. The server value is
+      // already accrued to the last whole day and re-synced every 60s, so the
+      // ticker should never add more than ~1 day before it corrects — this
+      // prevents an open tab from ticking unbounded past the server truth.
+      const added = Math.min(perSecondRate * secondsElapsed, totalDailyRate);
+      const currentBalance = baseBalance + added;
 
       // Update DOM directly to avoid re-render
       balanceRef.current.textContent = formatCurrencyValue(currentBalance);
@@ -240,6 +250,8 @@ export default function Earnings() {
         scheduleType: candidate.scheduleType,
         payDay1: candidate.payDay1,
         payDay2: candidate.payDay2,
+        // Carry the anchor date so weekly/bi-weekly reset detection works.
+        referenceDate: candidate.referenceDate,
         sourceAccountId: candidate.sourceAccountId,
       });
 

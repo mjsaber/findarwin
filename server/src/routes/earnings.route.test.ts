@@ -370,6 +370,33 @@ describe('Earnings Endpoints', () => {
         );
       });
 
+      it('excludes accrued income whose source account is outside the selected labels', async () => {
+        // Income lives on the banking account...
+        await prisma.recurringIncome.create({
+          data: {
+            name: 'Salary',
+            expectedAmount: 3000,
+            scheduleType: 'monthly',
+            payDay1: 1,
+            sourceAccountId: bankAccountId,
+            lastPaidDate: (() => {
+              const d = new Date();
+              d.setDate(d.getDate() - 15);
+              return d;
+            })(),
+          },
+        });
+
+        // ...but we query the INVESTMENT label only → no accrual should leak in.
+        const res = await request(app)
+          .get('/earnings/balance')
+          .query({ labelIds: investmentLabelId });
+
+        expect(res.status).toBe(200);
+        expect(res.body.accruedEarnings).toBe(0);
+        expect(res.body.totalBalance).toBe(res.body.realBalance);
+      });
+
       it('should cap accrued earnings at expected amount', async () => {
         // Create income with lastPaidDate 45 days ago (more than one period)
         const lastPaid = new Date();
@@ -725,12 +752,16 @@ describe('Earnings Endpoints', () => {
 
     describe('POST /earnings/detect-income', () => {
       it('should detect recurring income patterns from transactions', async () => {
-        // Create recurring income-like transactions
+        // Create recurring income-like transactions.
+        // Use dates relative to now so they stay inside detect-income's
+        // 6-month lookback window regardless of when the suite runs.
+        const DAY_MS = 24 * 60 * 60 * 1000;
+        const now = Date.now();
         const dates = [
-          new Date('2025-12-01'),
-          new Date('2025-12-15'),
-          new Date('2026-01-01'),
-          new Date('2026-01-15'),
+          new Date(now - 42 * DAY_MS),
+          new Date(now - 28 * DAY_MS),
+          new Date(now - 14 * DAY_MS),
+          new Date(now),
         ];
 
         for (const date of dates) {
@@ -758,6 +789,23 @@ describe('Earnings Endpoints', () => {
         expect(candidate.expectedAmount).toBeCloseTo(5000);
         // Algorithm may detect as semi-monthly or bi-weekly since ~14 day gaps
         expect(['semi-monthly', 'bi-weekly']).toContain(candidate.scheduleType);
+        // payDay1 must be a valid day-of-month so the candidate can be saved
+        // via POST /recurring-income (which rejects payDay1 < 1).
+        expect(candidate.payDay1).toBeGreaterThanOrEqual(1);
+        expect(candidate.payDay1).toBeLessThanOrEqual(31);
+        // A detected candidate must round-trip through the create endpoint.
+        const created = await request(app)
+          .post('/earnings/recurring-income')
+          .send({
+            name: candidate.name,
+            expectedAmount: candidate.expectedAmount,
+            scheduleType: candidate.scheduleType,
+            payDay1: candidate.payDay1,
+            payDay2: candidate.payDay2 ?? undefined,
+            referenceDate: candidate.referenceDate ?? undefined,
+            sourceAccountId: candidate.sourceAccountId,
+          });
+        expect(created.status).toBe(201);
       });
 
       it('should only analyze banking accounts', async () => {
