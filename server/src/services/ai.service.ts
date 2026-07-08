@@ -1,19 +1,11 @@
-import { GoogleGenerativeAI } from '@google/generative-ai';
 import { readFileSync, existsSync } from 'fs';
 import { join } from 'path';
+import { getAiProvider } from './ai.provider';
 
 // Prompt template paths
 const CATEGORIZE_PROMPT_PATH = join(__dirname, '../../prompts/categorize.txt');
 const RECURRING_PROMPT_PATH = join(__dirname, '../../prompts/recurring.txt');
 const PROPERTY_ANALYZE_PROMPT_PATH = join(__dirname, '../../prompts/property-analyze.txt');
-
-// Initialize Gemini client
-const apiKey = process.env.GEMINI_API_KEY;
-let genAI: GoogleGenerativeAI | null = null;
-
-if (apiKey) {
-  genAI = new GoogleGenerativeAI(apiKey);
-}
 
 // Fixed category list
 const CATEGORIES = [
@@ -58,7 +50,37 @@ interface RecurringResult {
  * Check if AI service is available
  */
 export function isAIEnabled(): boolean {
-  return genAI !== null;
+  return getAiProvider() !== null;
+}
+
+/**
+ * Robustly recover a JSON array from an LLM response. Strips code fences; if a
+ * direct parse fails or yields a non-array (e.g. the model wrapped it in an
+ * object or added prose), falls back to the first bracketed [...] span. Returns
+ * null when no array can be recovered — callers then skip rather than throw, so
+ * a single malformed batch can't crash the request.
+ */
+export function parseJsonArrayResponse(text: string): unknown[] | null {
+  const cleaned = text.replace(/```(?:json)?/gi, '').replace(/```/g, '').trim();
+
+  const tryParse = (s: string): unknown[] | null => {
+    try {
+      const v = JSON.parse(s);
+      return Array.isArray(v) ? v : null;
+    } catch {
+      return null;
+    }
+  };
+
+  const direct = tryParse(cleaned);
+  if (direct) return direct;
+
+  const start = cleaned.indexOf('[');
+  const end = cleaned.lastIndexOf(']');
+  if (start !== -1 && end > start) {
+    return tryParse(cleaned.slice(start, end + 1));
+  }
+  return null;
 }
 
 /**
@@ -68,7 +90,8 @@ export function isAIEnabled(): boolean {
 export async function categorizeTransactionsAI(
   transactions: TransactionInput[]
 ): Promise<CategoryResult[] | null> {
-  if (!genAI) {
+  const provider = getAiProvider();
+  if (!provider) {
     console.log('[AI] Gemini API key not configured, skipping AI categorization');
     return null;
   }
@@ -78,7 +101,9 @@ export async function categorizeTransactionsAI(
   }
 
   try {
-    const model = genAI.getGenerativeModel({ model: 'gemini-2.0-flash' });
+    // Only trust results whose id we actually sent — guards against the model
+    // inventing ids or swapping them, which would poison the persisted cache.
+    const inputIds = new Set(transactions.map((t) => t.id));
 
     // Build the transaction list
     const transactionList = transactions
@@ -121,22 +146,17 @@ Transactions:
 ${transactionList}`;
     }
 
-    const result = await model.generateContent(prompt);
-    const response = result.response;
-    const text = response.text();
+    const text = await provider.generateText(prompt);
 
-    // Parse JSON response
-    // Remove any markdown code blocks if present
-    const cleanedText = text
-      .replace(/```json\n?/g, '')
-      .replace(/```\n?/g, '')
-      .trim();
+    const parsed = parseJsonArrayResponse(text) as CategoryResult[] | null;
+    if (!parsed) {
+      console.warn('[AI] Categorization: could not parse a JSON array from response');
+      return null;
+    }
 
-    const parsed = JSON.parse(cleanedText) as CategoryResult[];
-
-    // Validate and sanitize results
+    // Validate and sanitize results (drop ids we never sent).
     const validResults: CategoryResult[] = parsed
-      .filter((r) => r.id && r.category)
+      .filter((r) => r && r.id && r.category && inputIds.has(r.id))
       .map((r) => ({
         id: r.id,
         category: CATEGORIES.includes(r.category as Category) ? (r.category as Category) : 'Other',
@@ -160,7 +180,7 @@ export async function batchCategorizeTransactions(
 ): Promise<Map<string, { category: Category; confidence: number }>> {
   const results = new Map<string, { category: Category; confidence: number }>();
 
-  if (!genAI || transactions.length === 0) {
+  if (!getAiProvider() || transactions.length === 0) {
     return results;
   }
 
@@ -194,7 +214,8 @@ export async function batchCategorizeTransactions(
 export async function detectRecurringAI(
   transactions: TransactionInput[]
 ): Promise<RecurringResult[] | null> {
-  if (!genAI) {
+  const provider = getAiProvider();
+  if (!provider) {
     console.log('[AI] Gemini API key not configured, skipping AI recurring detection');
     return null;
   }
@@ -204,7 +225,7 @@ export async function detectRecurringAI(
   }
 
   try {
-    const model = genAI.getGenerativeModel({ model: 'gemini-2.0-flash' });
+    const inputIds = new Set(transactions.map((t) => t.id));
 
     // Build the transaction list
     const transactionList = transactions
@@ -240,24 +261,20 @@ Transactions:
 ${transactionList}`;
     }
 
-    const result = await model.generateContent(prompt);
-    const response = result.response;
-    const text = response.text();
+    const text = await provider.generateText(prompt);
 
-    // Parse JSON response
-    const cleanedText = text
-      .replace(/```json\n?/g, '')
-      .replace(/```\n?/g, '')
-      .trim();
-
-    const parsed = JSON.parse(cleanedText) as RecurringResult[];
+    const parsed = parseJsonArrayResponse(text) as RecurringResult[] | null;
+    if (!parsed) {
+      console.warn('[AI] Recurring detection: could not parse a JSON array from response');
+      return null;
+    }
 
     // Validate frequencies
     const validFrequencies: Frequency[] = ['weekly', 'biweekly', 'monthly', 'quarterly', 'yearly'];
 
-    // Validate and sanitize results
+    // Validate and sanitize results (drop ids we never sent).
     const validResults: RecurringResult[] = parsed
-      .filter((r) => r.id && r.merchantPattern)
+      .filter((r) => r && r.id && r.merchantPattern && inputIds.has(r.id))
       .map((r) => ({
         id: r.id,
         merchantPattern: r.merchantPattern,
@@ -282,7 +299,7 @@ export async function batchDetectRecurring(
 ): Promise<Map<string, { merchantPattern: string; frequency: Frequency; confidence: number }>> {
   const results = new Map<string, { merchantPattern: string; frequency: Frequency; confidence: number }>();
 
-  if (!genAI || transactions.length === 0) {
+  if (!getAiProvider() || transactions.length === 0) {
     return results;
   }
 
@@ -340,7 +357,8 @@ export async function analyzePropertyTransactionsAI(
   transactions: PropertyTransactionInput[],
   customPrompt?: string
 ): Promise<string | null> {
-  if (!genAI) {
+  const provider = getAiProvider();
+  if (!provider) {
     console.log('[AI] Gemini API key not configured, skipping property analysis');
     return null;
   }
@@ -350,8 +368,6 @@ export async function analyzePropertyTransactionsAI(
   }
 
   try {
-    const model = genAI.getGenerativeModel({ model: 'gemini-2.0-flash' });
-
     // Build the transaction list
     const transactionList = transactions
       .map(
@@ -376,9 +392,7 @@ export async function analyzePropertyTransactionsAI(
       prompt = `Analyze these property transactions for overcharges, duplicate charges, and red flags:\n\n${transactionList}`;
     }
 
-    const result = await model.generateContent(prompt);
-    const response = result.response;
-    const text = response.text();
+    const text = await provider.generateText(prompt);
 
     console.log(`[AI] Property analysis complete for ${transactions.length} transactions`);
     return text;
