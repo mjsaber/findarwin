@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import prisma from '../prisma';
+import { endOfDayUtc, periodKeyUtc } from '../utils/date';
 
 const router = Router();
 
@@ -37,7 +38,7 @@ router.get('/', async (req, res) => {
         where.postedAt.gte = new Date(startDate);
       }
       if (endDate && typeof endDate === 'string') {
-        where.postedAt.lte = new Date(endDate);
+        where.postedAt.lte = endOfDayUtc(endDate);
       }
     }
 
@@ -129,7 +130,7 @@ router.get('/trends', async (req, res) => {
         where.postedAt.gte = new Date(startDate);
       }
       if (endDate && typeof endDate === 'string') {
-        where.postedAt.lte = new Date(endDate);
+        where.postedAt.lte = endOfDayUtc(endDate);
       }
     }
 
@@ -147,7 +148,7 @@ router.get('/trends', async (req, res) => {
     >();
 
     for (const txn of transactions) {
-      const periodKey = getPeriodKey(txn.postedAt, groupByValue);
+      const periodKey = periodKeyUtc(txn.postedAt, groupByValue);
 
       if (!periodMap.has(periodKey)) {
         periodMap.set(periodKey, { expenses: 0, income: 0, count: 0 });
@@ -196,29 +197,5 @@ router.get('/trends', async (req, res) => {
     res.status(500).json({ error: 'Failed to fetch transaction trends' });
   }
 });
-
-function getPeriodKey(date: Date, groupBy: string): string {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, '0');
-  const day = String(date.getDate()).padStart(2, '0');
-
-  switch (groupBy) {
-    case 'month':
-      return `${year}-${month}`;
-    case 'week': {
-      // Get ISO week start (Monday)
-      const d = new Date(date);
-      d.setHours(0, 0, 0, 0);
-      d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); // Move to Monday
-      const weekYear = d.getFullYear();
-      const weekMonth = String(d.getMonth() + 1).padStart(2, '0');
-      const weekDay = String(d.getDate()).padStart(2, '0');
-      return `${weekYear}-${weekMonth}-${weekDay}`;
-    }
-    case 'day':
-    default:
-      return `${year}-${month}-${day}`;
-  }
-}
 
 export default router;

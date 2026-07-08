@@ -1,7 +1,9 @@
 import request from 'supertest';
 import app from '../app';
 import prisma from '../prisma';
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
+import { resetDb } from '../../test/resetDb';
+import { makeAccount, makeBalanceHistory } from '../../test/factories';
 
 describe('Dashboard Summary Endpoint', () => {
   let accountId1: string;
@@ -98,5 +100,37 @@ describe('Dashboard Summary Endpoint', () => {
         data: { balance: 10000 },
       });
     });
+  });
+});
+
+describe('Dashboard Summary — like-for-like deltas', () => {
+  beforeEach(async () => {
+    await resetDb();
+  });
+  afterAll(async () => {
+    await resetDb();
+  });
+
+  it('does not inflate day-over-day when a new account has no prior history', async () => {
+    // Regression: a freshly linked account contributes to the live total but
+    // has no baseline history. The delta must compare like-for-like accounts,
+    // not credit the whole new balance as "today's change".
+    const tracked = await makeAccount({ accountName: 'Checking', balance: 5000 });
+    await makeBalanceHistory(tracked.id, {
+      balance: 4800,
+      timestamp: new Date(Date.now() - 24 * 60 * 60 * 1000),
+    });
+    // New account: live balance, but no BalanceHistory at all.
+    await makeAccount({ accountName: 'Just linked', balance: 50000 });
+
+    const res = await request(app).get('/api/dashboard/summary');
+
+    expect(res.status).toBe(200);
+    expect(res.body.totalBalance).toBe(55000);
+    expect(res.body.dayOverDay).not.toBeNull();
+    // Baseline is only the tracked account.
+    expect(res.body.dayOverDay.previousBalance).toBe(4800);
+    // Change is 5000 - 4800 = 200, NOT 200 + 50000.
+    expect(res.body.dayOverDay.changeAmount).toBeCloseTo(200);
   });
 });

@@ -1,7 +1,9 @@
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, beforeEach } from 'vitest';
 import request from 'supertest';
 import app from '../app';
 import prisma from '../prisma';
+import { resetDb } from '../../test/resetDb';
+import { makeAccount, makeTransaction } from '../../test/factories';
 
 describe('Transaction Routes', () => {
   let accountId1: string;
@@ -215,5 +217,43 @@ describe('Transaction Routes', () => {
         res.body.summary.totalIncome + res.body.summary.totalExpenses
       );
     });
+  });
+});
+
+describe('Transaction date-window correctness', () => {
+  let accountId: string;
+
+  beforeEach(async () => {
+    await resetDb();
+    const account = await makeAccount({ accountName: 'Checking', balance: 0 });
+    accountId = account.id;
+    // A transaction late on the last day of the range (UTC).
+    await makeTransaction(accountId, {
+      simpleFinId: 'endday-late',
+      amount: -100,
+      description: 'Last-day purchase',
+      postedAt: new Date('2026-03-31T23:30:00.000Z'),
+    });
+    // A transaction in the middle of the range.
+    await makeTransaction(accountId, {
+      simpleFinId: 'midrange',
+      amount: -50,
+      description: 'Mid purchase',
+      postedAt: new Date('2026-03-15T12:00:00.000Z'),
+    });
+  });
+
+  afterAll(async () => {
+    await resetDb();
+  });
+
+  it('includes transactions on the endDate day (inclusive, date-only end)', async () => {
+    const res = await request(app).get(
+      `/transactions?accountId=${accountId}&startDate=2026-03-01&endDate=2026-03-31`
+    );
+    expect(res.status).toBe(200);
+    // Both the mid-range and the 23:30 last-day txn must be included.
+    expect(res.body.transactions).toHaveLength(2);
+    expect(res.body.summary.totalExpenses).toBeCloseTo(-150);
   });
 });

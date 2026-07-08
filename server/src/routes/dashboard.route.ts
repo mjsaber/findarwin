@@ -4,74 +4,77 @@ import prisma from '../prisma';
 const router = Router();
 
 /**
- * Get the total balance across all accounts as of a given date.
- * For each account that has history before `beforeDate`, takes the most recent entry.
- * Returns null if no history exists before the given date.
+ * Per-account baseline balance as of a given date: for each account that has
+ * history before `beforeDate`, its most recent entry. Returns an empty map if
+ * no account has prior history. Returned as a map (not a bare total) so callers
+ * can compute like-for-like deltas that exclude accounts lacking a baseline.
  */
-async function getAggregatedBalanceAsOf(beforeDate: Date): Promise<number | null> {
-  const accounts = await prisma.balanceHistory.findMany({
+async function getAggregatedBalanceMapAsOf(
+  beforeDate: Date
+): Promise<Map<string, number>> {
+  const history = await prisma.balanceHistory.findMany({
     where: { timestamp: { lt: beforeDate } },
-    select: { accountId: true },
-    distinct: ['accountId'],
+    orderBy: { timestamp: 'desc' },
+    select: { accountId: true, balance: true },
   });
 
-  if (accounts.length === 0) {
-    return null;
-  }
-
-  let total = 0;
-  for (const { accountId } of accounts) {
-    const latest = await prisma.balanceHistory.findFirst({
-      where: {
-        accountId,
-        timestamp: { lt: beforeDate },
-      },
-      orderBy: { timestamp: 'desc' },
-      select: { balance: true },
-    });
-    if (latest) {
-      total += latest.balance;
+  // First row per account is the most recent (rows are timestamp-desc).
+  const map = new Map<string, number>();
+  for (const row of history) {
+    if (!map.has(row.accountId)) {
+      map.set(row.accountId, row.balance);
     }
   }
+  return map;
+}
 
-  return total;
+/**
+ * Compute the change between now and a baseline, comparing ONLY accounts that
+ * have a baseline entry. This prevents a newly-linked account (live balance but
+ * no history) from inflating the delta by its entire balance.
+ */
+function computeChange(
+  currentById: Map<string, number>,
+  baselineById: Map<string, number>
+): { previousBalance: number; changeAmount: number; changePercent: number } | null {
+  if (baselineById.size === 0) return null;
+
+  let previousBalance = 0;
+  let currentComparable = 0;
+  for (const [accountId, baseline] of baselineById) {
+    previousBalance += baseline;
+    currentComparable += currentById.get(accountId) ?? 0;
+  }
+
+  const changeAmount = currentComparable - previousBalance;
+  const changePercent =
+    previousBalance !== 0 ? (changeAmount / Math.abs(previousBalance)) * 100 : 0;
+
+  return { previousBalance, changeAmount, changePercent };
 }
 
 // GET /api/dashboard/summary
 router.get('/summary', async (req, res) => {
   try {
     const accounts = await prisma.account.findMany({
-      select: { balance: true },
+      select: { id: true, balance: true },
     });
     const totalBalance = accounts.reduce((sum, acc) => sum + (acc.balance || 0), 0);
+    const currentById = new Map<string, number>(
+      accounts.map((acc) => [acc.id, acc.balance || 0])
+    );
 
+    // Day boundary in UTC (consistent convention across the app).
     const now = new Date();
     const todayStr = now.toISOString().split('T')[0];
     const todayStart = new Date(todayStr + 'T00:00:00.000Z');
     const weekAgoStart = new Date(todayStart.getTime() - 7 * 24 * 60 * 60 * 1000);
 
-    const yesterdayBalance = await getAggregatedBalanceAsOf(todayStart);
-    const weekAgoBalance = await getAggregatedBalanceAsOf(weekAgoStart);
+    const yesterdayById = await getAggregatedBalanceMapAsOf(todayStart);
+    const weekAgoById = await getAggregatedBalanceMapAsOf(weekAgoStart);
 
-    const dayOverDay = yesterdayBalance !== null
-      ? {
-          previousBalance: yesterdayBalance,
-          changePercent: yesterdayBalance !== 0
-            ? ((totalBalance - yesterdayBalance) / Math.abs(yesterdayBalance)) * 100
-            : 0,
-          changeAmount: totalBalance - yesterdayBalance,
-        }
-      : null;
-
-    const weekOverWeek = weekAgoBalance !== null
-      ? {
-          previousBalance: weekAgoBalance,
-          changePercent: weekAgoBalance !== 0
-            ? ((totalBalance - weekAgoBalance) / Math.abs(weekAgoBalance)) * 100
-            : 0,
-          changeAmount: totalBalance - weekAgoBalance,
-        }
-      : null;
+    const dayOverDay = computeChange(currentById, yesterdayById);
+    const weekOverWeek = computeChange(currentById, weekAgoById);
 
     res.json({
       totalBalance,
