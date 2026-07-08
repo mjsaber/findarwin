@@ -2,4 +2,12 @@
 .cursor/
 .claude/
 *.db
+*.db.bak*
+*.db-journal
+*.db-wal
+*.db-shm
 server/logs/
+node_modules/
+e2e/test-results/
+e2e/playwright-report/
+e2e/.cache/

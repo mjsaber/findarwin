@@ -3,7 +3,8 @@
   "version": "1.0.0",
   "main": "index.js",
   "scripts": {
-    "test": "vitest",
+    "test": "vitest run",
+    "test:watch": "vitest",
     "dev": "DATABASE_URL=file:./prisma/test.db ts-node src/server.ts",
     "start": "ts-node src/server.ts"
   },
