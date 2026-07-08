@@ -4,6 +4,26 @@ import { isAIEnabled, batchCategorizeTransactions, batchDetectRecurring } from '
 
 const router = Router();
 
+/**
+ * Number of times a given frequency occurs per month, used to convert any
+ * recurring cadence to a monthly-equivalent amount for projections.
+ */
+export function monthlyEquivalentFactor(frequency: string): number {
+  switch (frequency) {
+    case 'weekly':
+      return 52 / 12;
+    case 'biweekly':
+      return 26 / 12;
+    case 'quarterly':
+      return 1 / 3;
+    case 'yearly':
+      return 1 / 12;
+    case 'monthly':
+    default:
+      return 1;
+  }
+}
+
 // Fixed category list for v1
 const CATEGORIES = [
   'Groceries',
@@ -314,7 +334,10 @@ router.post('/detect-recurring', async (req, res) => {
 
         // Convert to recurring format
         for (const [merchantPattern, items] of merchantGroups) {
-          const amounts = items.map((i) => Math.abs(i.txn.amount));
+          // Preserve sign: recurring income stays positive, expenses negative.
+          // (The old code took Math.abs then negated, flipping income to a
+          // phantom expense and corrupting the totals.)
+          const amounts = items.map((i) => i.txn.amount);
           const avgAmount = amounts.reduce((a, b) => a + b, 0) / amounts.length;
           const dates = items.map((i) => new Date(i.txn.postedAt).getTime()).sort();
           const lastDate = new Date(Math.max(...dates));
@@ -334,7 +357,7 @@ router.post('/detect-recurring', async (req, res) => {
             id: `ai-recurring-${merchantPattern.replace(/\s+/g, '-').toLowerCase()}`,
             merchantPattern,
             frequency: items[0].frequency,
-            averageAmount: -avgAmount,
+            averageAmount: avgAmount,
             lastDate: lastDate.toISOString().split('T')[0],
             nextExpected: nextExpected.toISOString().split('T')[0],
             occurrences: items.length,
@@ -360,17 +383,20 @@ router.post('/detect-recurring', async (req, res) => {
       (a, b) => Math.abs(b.averageAmount) - Math.abs(a.averageAmount)
     );
 
-    // Calculate summary
+    // Calculate summary. This is a recurring-COST figure, so count only
+    // expense items (negative), but convert EVERY frequency to a monthly
+    // equivalent so weekly/quarterly/yearly subscriptions are projected too
+    // (the old code only counted 'monthly', projecting everything else as $0).
     const monthlyTotal = recurring
-      .filter((r) => r.frequency === 'monthly')
-      .reduce((sum, r) => sum + Math.abs(r.averageAmount), 0);
+      .filter((r) => r.averageAmount < 0)
+      .reduce((sum, r) => sum + r.averageAmount * monthlyEquivalentFactor(r.frequency), 0);
 
     res.json({
       recurring,
       summary: {
         totalRecurring: recurring.length,
-        monthlyTotal: -monthlyTotal,
-        yearlyProjected: -monthlyTotal * 12,
+        monthlyTotal,
+        yearlyProjected: monthlyTotal * 12,
       },
       meta: {
         aiEnabled: isAIEnabled(),
