@@ -176,7 +176,9 @@ ${transactionList}`;
  */
 export async function batchCategorizeTransactions(
   transactions: TransactionInput[],
-  batchSize = 20
+  // Larger batches mean fewer `claude -p` spawns per request (each spawn is a
+  // full CLI/model call); Claude handles a big transaction list in one prompt.
+  batchSize = 50
 ): Promise<Map<string, { category: Category; confidence: number }>> {
   const results = new Map<string, { category: Category; confidence: number }>();
 

@@ -27,30 +27,70 @@ function isClaudeAvailable(): boolean {
   return claudeAvailable;
 }
 
+const CLAUDE_TIMEOUT_MS = Number(process.env.CLAUDE_TIMEOUT_MS) || 120_000;
+const MAX_OUTPUT_BYTES = 5 * 1024 * 1024; // 5MB cap on model output
+
+/**
+ * Run `claude -p` with the prompt on stdin (no shell, avoids arg-length limits).
+ * Hardened: single settle path, hard timeout, and stdout/stderr byte caps so a
+ * hung or runaway CLI can't hang the request or exhaust memory.
+ */
+function runClaude(prompt: string, args: string[]): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const child = spawn('claude', args, { stdio: ['pipe', 'pipe', 'pipe'] });
+    let out = '';
+    let err = '';
+    let outBytes = 0;
+    let settled = false;
+
+    const settle = (fn: () => void) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      try {
+        child.kill('SIGKILL');
+      } catch {
+        /* already gone */
+      }
+      fn();
+    };
+
+    const timer = setTimeout(
+      () => settle(() => reject(new Error(`claude -p timed out after ${CLAUDE_TIMEOUT_MS}ms`))),
+      CLAUDE_TIMEOUT_MS
+    );
+
+    child.stdout.on('data', (d: Buffer) => {
+      outBytes += d.length;
+      if (outBytes > MAX_OUTPUT_BYTES) {
+        return settle(() => reject(new Error('claude -p output exceeded size cap')));
+      }
+      out += d.toString();
+    });
+    child.stderr.on('data', (d: Buffer) => {
+      if (err.length < 4096) err += d.toString();
+    });
+    child.on('error', (e) => settle(() => reject(new Error(`Failed to run claude CLI: ${e.message}`))));
+    child.stdin.on('error', () => {
+      /* EPIPE if claude exits early; the close/error handler settles */
+    });
+    child.on('close', (code) =>
+      settle(() => {
+        if (code === 0) resolve(out.trim());
+        else reject(new Error(`claude -p exited with ${code}: ${err.trim().slice(0, 300)}`));
+      })
+    );
+
+    child.stdin.write(prompt);
+    child.stdin.end();
+  });
+}
+
 function createClaudeProvider(): AiProvider {
   // Optional model override; otherwise the CLI's configured default is used.
   const args = ['-p'];
   if (process.env.CLAUDE_MODEL) args.push('--model', process.env.CLAUDE_MODEL);
-
-  return {
-    generateText(prompt: string): Promise<string> {
-      return new Promise((resolve, reject) => {
-        const child = spawn('claude', args, { stdio: ['pipe', 'pipe', 'pipe'] });
-        let out = '';
-        let err = '';
-        child.stdout.on('data', (d) => (out += d.toString()));
-        child.stderr.on('data', (d) => (err += d.toString()));
-        child.on('error', (e) => reject(new Error(`Failed to run claude CLI: ${e.message}`)));
-        child.on('close', (code) => {
-          if (code === 0) resolve(out.trim());
-          else reject(new Error(`claude -p exited with ${code}: ${err.trim().slice(0, 300)}`));
-        });
-        // Pass the whole prompt on stdin (avoids arg-length limits on big lists).
-        child.stdin.write(prompt);
-        child.stdin.end();
-      });
-    },
-  };
+  return { generateText: (prompt: string) => runClaude(prompt, args) };
 }
 
 // undefined = not yet resolved; null = resolved to "no AI available".
