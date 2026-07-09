@@ -84,26 +84,30 @@ existing totals reconcile before/after (like the property-id repair pattern).
 
 ---
 
-## CLI M2 (AI-native) — after M1 (shipped, codex-approved)
+## CLI — AI-native (status)
 
-M1 delivered a read-only `fin` CLI (`health`/`networth`/`tx search`/`ask`) with a
-typed tool registry, JSON envelope, provenance-backed `fin ask`, and optional
-token auth. Codex and I converged on M1. The following were explicitly deferred:
+**Shipped and codex-converged** (verdict: "converged for this scope, no
+must-fix"): read-only `fin` CLI (`health`/`networth`/`tx search`/`ask`) with a
+typed tool registry, versioned JSON envelope, provenance-backed + number-verified
+`fin ask`, HTTP retries, Commander exit discipline; `fin mcp` stdio MCP server
+(read-only structurally enforced); server-side transaction filtering + DB-aggregate
+summary; strict server date validation; optional bearer-token auth; fixed the dead
+default Gemini model.
 
-- **Native Gemini function-calling + retries** — replace the two-phase
-  text-JSON plan/answer with the SDK's tool-calling API; add retry/backoff.
-- **Server-side aggregation** — push category filtering + income/expense totals
-  into the API (a `/transactions/summary`), so the CLI stops paging the full set
-  client-side. Also strictly validate `startDate/endDate` on the server (codex's
-  one M1 caveat — non-blocking for the CLI surface, but worth doing).
-- **MCP server** — a thin adapter exposing the same tool registry as MCP tools
-  so Claude/agents query finances natively.
-- **Finance timezone** — resolve relative dates ("this month") in a configured
-  local finance timezone rather than UTC.
-- **API output-schema validation** — validate API responses (zod) at the tool
-  boundary so schema drift fails loudly.
+**Legitimate future milestones** (codex agreed these are future, not blockers):
+
+- **Native Gemini function-calling** — replace the two-phase text-JSON plan/answer
+  with the SDK's tool-calling API (retries already done).
 - **Mutating commands** — `fin sync`, `fin label set`, with dry-run + confirm +
-  audit log; requires the token auth (already in place) to be enforced.
+  audit log; enforce the (already-built) token auth.
+- **Finance timezone** — resolve relative dates in a configured local finance
+  timezone rather than UTC.
+- **Full API output-schema validation** — zod-validate every API response at the
+  tool boundary so schema drift fails loudly.
+- **Embeddings / semantic search** — only if structured aggregation proves
+  insufficient (codex: not first).
+
+**Standing caveat:** enable `FINDARWIN_TOKEN` before exposing beyond a trusted LAN.
 
 ## Handoff notes
 - All P0 work is committed on `fix/p0-correctness-and-tests` (10 commits); prod
