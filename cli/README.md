@@ -34,6 +34,20 @@ fin ask "how much did we spend on groceries this month?"   # AI-native
 strictly from the results — the output lists the **tools used, inputs, row
 counts, and caveats** so answers are provenance-backed, not vibes.
 
+## MCP server
+
+`fin mcp` runs a stdio [MCP](https://modelcontextprotocol.io) server that exposes
+the same finance tools to agents (Claude Desktop/Code, etc.) — a thin adapter
+over the identical registry, so there's one query layer behind the CLI, `fin
+ask`, and MCP. Example client config:
+
+```json
+{ "mcpServers": { "findarwin": { "command": "fin", "args": ["mcp"],
+  "env": { "FINDARWIN_URL": "http://localhost:3001" } } } }
+```
+
+Stdout is the MCP protocol channel in this mode; the tools are read-only.
+
 ## JSON envelope
 
 ```json

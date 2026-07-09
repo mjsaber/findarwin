@@ -21,6 +21,9 @@ export interface Tool<I = unknown, O = unknown> {
   input: z.ZodType<I>;
   /** Shape of the result, for honest provenance display ("N rows" vs scalar). */
   resultKind: 'rows' | 'scalar';
+  /** Read-only tools are safe to auto-expose over MCP. Mutating tools (future)
+   * must set this false and are not exposed without an explicit allowlist. */
+  readOnly: boolean;
   run: (api: ApiClient, input: I) => Promise<O>;
 }
 
@@ -40,6 +43,7 @@ export const getNetWorth: Tool<Record<string, never>, DashboardSummary> = {
   description: 'Current total net worth across all accounts, with day-over-day and week-over-week change.',
   input: NetWorthInput,
   resultKind: 'scalar',
+  readOnly: true,
   run: (api) => api.get<DashboardSummary>('/api/dashboard/summary'),
 };
 
@@ -90,6 +94,7 @@ export const searchTransactions: Tool<TxInputT, TxResult> = {
     'Search transactions by date range, account, category, and/or description substring. Returns matching rows and income/expense totals computed over the FULL matching set.',
   input: TxInput,
   resultKind: 'rows',
+  readOnly: true,
   run: async (api, input) => {
     // Page through the FULL date/account-filtered set so category/description
     // filtering and the totals below are computed over everything, not just the
@@ -149,6 +154,7 @@ export const listLabels: Tool<Record<string, never>, unknown> = {
   description: 'List account labels (groupings) and the accounts assigned to each.',
   input: z.object({}).strict(),
   resultKind: 'rows',
+  readOnly: true,
   run: (api) => api.get('/labels'),
 };
 
@@ -175,6 +181,7 @@ export const propertySummary: Tool<PropInputT, unknown> = {
   description: 'Property (real-estate) cash-in/cash-out summary and rows for a date range, optionally by property or party.',
   input: PropInput,
   resultKind: 'rows',
+  readOnly: true,
   run: async (api, input) => {
     const res = await api.get<PropApiResponse>('/property-transactions', {
       startDate: input.from,
@@ -194,18 +201,19 @@ export const recurringIncomeSummary: Tool<Record<string, never>, unknown> = {
   description: 'List configured recurring income sources (salary etc.) with expected amounts and schedules.',
   input: z.object({}).strict(),
   resultKind: 'rows',
+  readOnly: true,
   run: (api) => api.get('/earnings/recurring-income'),
 };
 
 // ---- registry ----------------------------------------------------------------
 
-export const TOOLS: Tool<any, any>[] = [
+export const TOOLS: ReadonlyArray<Tool<any, any>> = Object.freeze([
   getNetWorth,
   searchTransactions,
   listLabels,
   propertySummary,
   recurringIncomeSummary,
-];
+]);
 
 export function getTool(name: string): Tool<any, any> | undefined {
   return TOOLS.find((t) => t.name === name);

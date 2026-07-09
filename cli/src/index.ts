@@ -107,6 +107,14 @@ tx.command('search')
   });
 
 program
+  .command('mcp')
+  .description('Run an MCP server (stdio) exposing the finance tools to agents')
+  .action(async () => {
+    const { startMcpServer } = await import('./mcp');
+    await startMcpServer();
+  });
+
+program
   .command('ask')
   .argument('<question>', 'natural-language question about your finances')
   .description('Answer a question by calling typed finance tools (AI-native)')
