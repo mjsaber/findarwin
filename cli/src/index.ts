@@ -100,7 +100,9 @@ tx.command('search')
               }  ${t.description}`
           );
         const lines = [head, ...rows];
-        if (d.truncated) lines.push('  (results truncated at the row cap; totals are partial)');
+        if (d.count > d.transactions.length) {
+          lines.push(`  (showing ${d.transactions.length} of ${d.count}; totals cover all ${d.count})`);
+        }
         return lines.join('\n');
       });
     });

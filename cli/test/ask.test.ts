@@ -11,14 +11,14 @@ function api() {
     'http://test',
     undefined,
     fakeFetcher({
+      // Server has filtered to the 2 grocery rows and aggregated the totals.
       '/transactions': {
         transactions: [
           { id: '1', accountName: 'Checking', amount: -84.5, description: 'WHOLE FOODS', postedAt: '2026-06-10T12:00:00Z', category: 'Groceries' },
           { id: '2', accountName: 'Checking', amount: -40.0, description: 'TRADER JOES', postedAt: '2026-06-20T12:00:00Z', category: 'Groceries' },
-          { id: '3', accountName: 'Checking', amount: 3200, description: 'PAYROLL', postedAt: '2026-06-01T12:00:00Z', category: 'Income' },
         ],
-        summary: { totalExpenses: -124.5, totalIncome: 3200, transactionCount: 3 },
-        pagination: { total: 3 },
+        summary: { totalExpenses: -124.5, totalIncome: 0, transactionCount: 2 },
+        pagination: { total: 2, limit: 100, offset: 0 },
       },
     })
   );

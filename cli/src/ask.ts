@@ -40,7 +40,6 @@ function summarize(toolName: string, data: unknown): { facts: Record<string, unk
         totalIncome: round2(d.totalIncome),
         totalExpenses: round2(d.totalExpenses),
         net: round2(d.net),
-        truncated: d.truncated,
       },
       sampleRows: (d.transactions ?? []).slice(0, SAMPLE_ROWS).map((t: any) => ({
         date: String(t.postedAt).slice(0, 10),
@@ -203,9 +202,6 @@ export async function runAsk(question: string, api: ApiClient, cfg: CliConfig): 
           ? ((data as { count?: number }).count ?? summary.sampleRows?.length ?? 0)
           : null,
     });
-    if ((summary.facts as any).truncated) {
-      caveats.push(`${tool.name}: result set was truncated at the row cap; totals may be partial.`);
-    }
   }
 
   if (evidence.length === 0) {

@@ -11,3 +11,13 @@ export function fakeFetcher(routes: Record<string, unknown>): Fetcher {
     return { ok: true, status: 200, statusText: 'OK', json: async () => body };
   };
 }
+
+/** A fetcher that records request URLs and always returns the given body. */
+export function recordingFetcher(body: unknown): { fetcher: Fetcher; calls: string[] } {
+  const calls: string[] = [];
+  const fetcher: Fetcher = async (url: string) => {
+    calls.push(url);
+    return { ok: true, status: 200, statusText: 'OK', json: async () => body };
+  };
+  return { fetcher, calls };
+}

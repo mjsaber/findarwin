@@ -10,7 +10,15 @@ const MAX_LIMIT = 1000;
 // GET /transactions - List transactions with filtering
 router.get('/', async (req, res) => {
   try {
-    const { accountId, startDate, endDate, limit, offset } = req.query;
+    const { accountId, startDate, endDate, limit, offset, category, query } = req.query;
+
+    // Reject repeated params (Express yields arrays), which would otherwise
+    // silently bypass the string-typed validation/filtering below.
+    for (const [k, v] of Object.entries({ accountId, startDate, endDate, limit, offset, category, query })) {
+      if (Array.isArray(v)) {
+        return res.status(400).json({ error: `${k} must be a single value` });
+      }
+    }
 
     if (typeof startDate === 'string' && startDate && !isValidDateInput(startDate)) {
       return res.status(400).json({ error: 'startDate must be a valid YYYY-MM-DD date' });
@@ -19,17 +27,20 @@ router.get('/', async (req, res) => {
       return res.status(400).json({ error: 'endDate must be a valid YYYY-MM-DD date' });
     }
 
-    // Parse pagination
-    const parsedLimit = Math.min(
-      parseInt(limit as string) || DEFAULT_LIMIT,
-      MAX_LIMIT
-    );
-    const parsedOffset = parseInt(offset as string) || 0;
+    // Parse pagination (clamp to sane bounds; note `|| DEFAULT` would wrongly
+    // turn limit=0 into DEFAULT, so distinguish NaN explicitly).
+    const rawLimit = parseInt(limit as string, 10);
+    const parsedLimit = Math.max(1, Math.min(Number.isNaN(rawLimit) ? DEFAULT_LIMIT : rawLimit, MAX_LIMIT));
+    const rawOffset = parseInt(offset as string, 10);
+    const parsedOffset = Math.max(0, Number.isNaN(rawOffset) ? 0 : rawOffset);
 
     // Build where clause
     const where: {
       accountId?: { in: string[] };
       postedAt?: { gte?: Date; lte?: Date };
+      category?: string;
+      description?: { contains: string };
+      amount?: { gt?: number; lt?: number };
     } = {};
 
     // Multi-account filter
@@ -49,8 +60,18 @@ router.get('/', async (req, res) => {
       }
     }
 
-    // Fetch transactions with account info
-    const [transactions, total] = await Promise.all([
+    // Category + description filters (server-side, so summary/count are correct
+    // over the full matching set without paging every row to the client).
+    // NOTE: `query` is a Prisma `contains` (LIKE) match; on SQLite `%`/`_` act
+    // as wildcards (Prisma emits no ESCAPE). Acceptable for a personal tool;
+    // making them literal would require a raw-SQL LIKE ... ESCAPE rewrite.
+    if (typeof category === 'string' && category) where.category = category;
+    if (typeof query === 'string' && query) where.description = { contains: query };
+
+    // Fetch a page of rows, the total count, and income/expense sums — the sums
+    // via DB aggregates over the FULL filtered set (no unbounded fetch). Wrapped
+    // in one transaction so page/count/summary are a coherent snapshot.
+    const [transactions, total, incomeAgg, expenseAgg] = await prisma.$transaction([
       prisma.transaction.findMany({
         where,
         include: {
@@ -66,25 +87,14 @@ router.get('/', async (req, res) => {
         skip: parsedOffset,
       }),
       prisma.transaction.count({ where }),
+      prisma.transaction.aggregate({ _sum: { amount: true }, where: { ...where, amount: { gt: 0 } } }),
+      prisma.transaction.aggregate({ _sum: { amount: true }, where: { ...where, amount: { lt: 0 } } }),
     ]);
 
-    // Calculate summary
-    const allTransactions = await prisma.transaction.findMany({
-      where,
-      select: { amount: true },
-    });
-
-    const summary = allTransactions.reduce(
-      (acc, txn) => {
-        if (txn.amount < 0) {
-          acc.totalExpenses += txn.amount;
-        } else {
-          acc.totalIncome += txn.amount;
-        }
-        return acc;
-      },
-      { totalExpenses: 0, totalIncome: 0 }
-    );
+    const summary = {
+      totalIncome: incomeAgg._sum.amount ?? 0,
+      totalExpenses: expenseAgg._sum.amount ?? 0,
+    };
 
     res.json({
       transactions: transactions.map((txn) => ({

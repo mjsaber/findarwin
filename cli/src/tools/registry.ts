@@ -55,7 +55,7 @@ const TxInput = z
     to: isoDate.optional().describe('inclusive end date YYYY-MM-DD (UTC)'),
     accountId: z.string().optional(),
     category: z.string().optional().describe('AI-assigned category, e.g. Groceries'),
-    query: z.string().optional().describe('case-insensitive substring of description'),
+    query: z.string().optional().describe('description LIKE search (case-insensitive; % and _ are wildcards)'),
     limit: z.number().int().positive().max(1000).optional(),
   })
   .strict();
@@ -81,68 +81,38 @@ interface TxResult {
   totalIncome: number;
   net: number;
   filters: TxInputT;
-  truncated: boolean;
 }
 
-const TX_PAGE = 500;
-const TX_MAX_ROWS = 20000; // safety cap for pathological ranges
 const TX_DISPLAY_ROWS = 100;
 
 export const searchTransactions: Tool<TxInputT, TxResult> = {
   name: 'search_transactions',
   description:
-    'Search transactions by date range, account, category, and/or description substring. Returns matching rows and income/expense totals computed over the FULL matching set.',
+    'Search transactions by date range, account, category, and/or description (LIKE; % and _ are wildcards). Returns matching rows and income/expense totals computed over the FULL matching set.',
   input: TxInput,
   resultKind: 'rows',
   readOnly: true,
   run: async (api, input) => {
-    // Page through the FULL date/account-filtered set so category/description
-    // filtering and the totals below are computed over everything, not just the
-    // first page (a silent-undercount bug otherwise).
-    const all: TxRow[] = [];
-    let offset = 0;
-    let total = Infinity;
-    let truncated = false;
-    while (all.length < total) {
-      const res = await api.get<TxApiResponse>('/transactions', {
-        startDate: input.from,
-        endDate: input.to,
-        accountId: input.accountId,
-        limit: TX_PAGE,
-        offset,
-      });
-      total = res.pagination?.total ?? res.transactions.length;
-      if (res.transactions.length === 0) break;
-      all.push(...res.transactions);
-      offset += res.transactions.length;
-      if (all.length >= TX_MAX_ROWS) {
-        truncated = all.length < total; // only truncated if more remain
-        break;
-      }
-    }
-
-    let rows = all;
-    if (input.category) {
-      const c = input.category.toLowerCase();
-      rows = rows.filter((t) => (t.category ?? '').toLowerCase() === c);
-    }
-    if (input.query) {
-      const q = input.query.toLowerCase();
-      rows = rows.filter((t) => t.description.toLowerCase().includes(q));
-    }
-
-    // Totals over the full filtered set; row list is capped for display/LLM.
-    const totalExpenses = rows.filter((t) => t.amount < 0).reduce((s, t) => s + t.amount, 0);
-    const totalIncome = rows.filter((t) => t.amount > 0).reduce((s, t) => s + t.amount, 0);
-    const displayLimit = input.limit ?? TX_DISPLAY_ROWS;
+    // The server filters (incl. category/description) and aggregates the totals
+    // over the full matching set, so we take one page of rows for display plus
+    // the authoritative summary/count — no client-side paging or re-summing.
+    const res = await api.get<TxApiResponse>('/transactions', {
+      startDate: input.from,
+      endDate: input.to,
+      accountId: input.accountId,
+      category: input.category,
+      query: input.query,
+      limit: input.limit ?? TX_DISPLAY_ROWS,
+    });
+    const totalIncome = res.summary.totalIncome;
+    const totalExpenses = res.summary.totalExpenses;
     return {
-      transactions: rows.slice(0, displayLimit),
-      count: rows.length,
-      totalExpenses,
+      transactions: res.transactions,
+      count: res.pagination.total,
       totalIncome,
+      totalExpenses,
       net: totalIncome + totalExpenses,
       filters: input,
-      truncated,
     };
   },
 };

@@ -272,4 +272,35 @@ describe('Transaction date-window correctness', () => {
     expect(res.body.transactions).toHaveLength(2);
     expect(res.body.summary.totalExpenses).toBeCloseTo(-150);
   });
+
+  it('filters by category server-side and aggregates the summary over the full set', async () => {
+    await makeTransaction(accountId, { simpleFinId: 'g1', amount: -30, description: 'STORE A', category: 'Groceries', postedAt: new Date('2026-03-10T12:00:00Z') });
+    await makeTransaction(accountId, { simpleFinId: 'g2', amount: -20, description: 'STORE B', category: 'Groceries', postedAt: new Date('2026-03-11T12:00:00Z') });
+
+    const res = await request(app).get(`/transactions?accountId=${accountId}&category=Groceries`);
+    expect(res.status).toBe(200);
+    expect(res.body.pagination.total).toBe(2);
+    expect(res.body.summary.totalExpenses).toBeCloseTo(-50);
+    expect(res.body.summary.totalIncome).toBeCloseTo(0);
+  });
+
+  it('filters by description substring server-side (case-insensitive)', async () => {
+    await makeTransaction(accountId, { simpleFinId: 'q1', amount: -12, description: 'COFFEE SHOP', postedAt: new Date('2026-03-12T12:00:00Z') });
+
+    const res = await request(app).get(`/transactions?accountId=${accountId}&query=coffee`);
+    expect(res.status).toBe(200);
+    expect(res.body.pagination.total).toBe(1);
+    expect(res.body.transactions[0].description).toBe('COFFEE SHOP');
+  });
+
+  it('rejects repeated (array) query params with 400', async () => {
+    const res = await request(app).get(`/transactions?category=A&category=B`);
+    expect(res.status).toBe(400);
+  });
+
+  it('clamps limit=0 to 1 (not DEFAULT_LIMIT)', async () => {
+    const res = await request(app).get(`/transactions?accountId=${accountId}&limit=0`);
+    expect(res.status).toBe(200);
+    expect(res.body.pagination.limit).toBe(1);
+  });
 });
