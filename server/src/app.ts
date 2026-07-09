@@ -9,11 +9,15 @@ import analysisRoutes from './routes/analysis.route';
 import earningsRoutes from './routes/earnings.route';
 import propertyTransactionRoutes from './routes/property-transaction.route';
 import dashboardRoutes from './routes/dashboard.route';
+import { optionalBearerAuth } from './middleware/auth';
 
 const app = express();
 
 app.use(cors());
 app.use(express.json());
+// No-op unless FINDARWIN_TOKEN is set (opt-in; needed once the CLI/MCP widen
+// the surface beyond the local web client).
+app.use(optionalBearerAuth);
 
 app.use('/simplefin', simpleFinRoutes);
 app.use('/accounts', accountRoutes);

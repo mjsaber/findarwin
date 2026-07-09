@@ -88,6 +88,7 @@ router.get('/', async (req, res) => {
         amount: txn.amount,
         description: txn.description,
         postedAt: txn.postedAt,
+        category: txn.category,
       })),
       summary: {
         totalExpenses: summary.totalExpenses,
