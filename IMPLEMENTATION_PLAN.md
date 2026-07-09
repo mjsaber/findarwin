@@ -109,6 +109,25 @@ default Gemini model.
 
 **Standing caveat:** enable `FINDARWIN_TOKEN` before exposing beyond a trusted LAN.
 
+## Product: Balance Sheet v1 — SHIPPED & codex-converged
+
+The #1 product gap (net worth was only synced account balances) is closed:
+manual **Holdings** (assets & liabilities, valuation history from day one) →
+real net worth = synced accounts + manual assets − manual liabilities, with
+freshness/`asOf` badges, an archive/include-in-net-worth control, and the same
+truth reachable from the web UI, `fin networth`, `fin ask`, and MCP. Codex
+verdict: "converged — stop feature work."
+
+**Ranked future product features** (codex agreed these are lower-priority future
+work, not must-do-now — resume when real household friction picks one):
+
+1. **Net-worth history endpoint + chart** — best next feature; align the
+   dashboard trend with real net worth incl. manual valuations.
+2. **Stale / sync-failure alerts** — matters most if the tool runs unattended.
+3. **CSV export** — useful escape hatch, not core daily workflow.
+4. **Weekly family report** — packaging over existing data.
+5. **Budgets / goals** — largest scope shift (observability → planning).
+
 ## Handoff notes
 - All P0 work is committed on `fix/p0-correctness-and-tests` (10 commits); prod
   was migrated + repaired and reconciled (83 REAL ids → 0, 0 rows lost).
