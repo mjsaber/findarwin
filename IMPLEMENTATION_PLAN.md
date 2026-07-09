@@ -84,6 +84,27 @@ existing totals reconcile before/after (like the property-id repair pattern).
 
 ---
 
+## CLI M2 (AI-native) — after M1 (shipped, codex-approved)
+
+M1 delivered a read-only `fin` CLI (`health`/`networth`/`tx search`/`ask`) with a
+typed tool registry, JSON envelope, provenance-backed `fin ask`, and optional
+token auth. Codex and I converged on M1. The following were explicitly deferred:
+
+- **Native Gemini function-calling + retries** — replace the two-phase
+  text-JSON plan/answer with the SDK's tool-calling API; add retry/backoff.
+- **Server-side aggregation** — push category filtering + income/expense totals
+  into the API (a `/transactions/summary`), so the CLI stops paging the full set
+  client-side. Also strictly validate `startDate/endDate` on the server (codex's
+  one M1 caveat — non-blocking for the CLI surface, but worth doing).
+- **MCP server** — a thin adapter exposing the same tool registry as MCP tools
+  so Claude/agents query finances natively.
+- **Finance timezone** — resolve relative dates ("this month") in a configured
+  local finance timezone rather than UTC.
+- **API output-schema validation** — validate API responses (zod) at the tool
+  boundary so schema drift fails loudly.
+- **Mutating commands** — `fin sync`, `fin label set`, with dry-run + confirm +
+  audit log; requires the token auth (already in place) to be enforced.
+
 ## Handoff notes
 - All P0 work is committed on `fix/p0-correctness-and-tests` (10 commits); prod
   was migrated + repaired and reconciled (83 REAL ids → 0, 0 rows lost).
