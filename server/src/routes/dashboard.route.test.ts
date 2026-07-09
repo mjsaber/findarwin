@@ -111,6 +111,22 @@ describe('Dashboard Summary — like-for-like deltas', () => {
     await resetDb();
   });
 
+  it('net worth = synced accounts + manual assets − manual liabilities', async () => {
+    const acc = await makeAccount({ accountName: 'Checking', balance: 10000 });
+    await makeBalanceHistory(acc.id, { balance: 10000, timestamp: new Date(Date.now() - 24 * 60 * 60 * 1000) });
+    await request(app).post('/holdings').send({ kind: 'asset', subtype: 'house', name: 'Home', amount: 500000, asOf: '2026-01-01' });
+    await request(app).post('/holdings').send({ kind: 'liability', subtype: 'mortgage', name: 'Mortgage', amount: 300000, asOf: '2026-06-01' });
+
+    const res = await request(app).get('/api/dashboard/summary');
+    expect(res.status).toBe(200);
+    expect(res.body.syncedBalance).toBe(10000);
+    expect(res.body.manualAssets).toBe(500000);
+    expect(res.body.manualLiabilities).toBe(300000);
+    expect(res.body.netWorth).toBe(210000); // 10000 + 500000 - 300000
+    expect(res.body.holdingsCount).toBe(2);
+    expect(res.body.oldestValuationAsOf).toContain('2026-01-01');
+  });
+
   it('does not inflate day-over-day when a new account has no prior history', async () => {
     // Regression: a freshly linked account contributes to the live total but
     // has no baseline history. The delta must compare like-for-like accounts,

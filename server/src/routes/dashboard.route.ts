@@ -53,6 +53,18 @@ function computeChange(
   return { previousBalance, changeAmount, changePercent };
 }
 
+/** Latest valuation = highest asOf, tie-broken by createdAt. */
+function latestValuation(
+  valuations: { amount: number; asOf: Date; createdAt: Date }[]
+): { amount: number; asOf: Date } | null {
+  if (valuations.length === 0) return null;
+  const sorted = [...valuations].sort((a, b) => {
+    const d = new Date(b.asOf).getTime() - new Date(a.asOf).getTime();
+    return d !== 0 ? d : new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
+  });
+  return { amount: sorted[0].amount, asOf: sorted[0].asOf };
+}
+
 // GET /api/dashboard/summary
 router.get('/summary', async (req, res) => {
   try {
@@ -76,8 +88,32 @@ router.get('/summary', async (req, res) => {
     const dayOverDay = computeChange(currentById, yesterdayById);
     const weekOverWeek = computeChange(currentById, weekAgoById);
 
+    // Manual balance-sheet holdings: net worth = synced accounts + assets − liabilities.
+    const holdings = await prisma.holding.findMany({
+      where: { active: true },
+      include: { valuations: true },
+    });
+    let manualAssets = 0;
+    let manualLiabilities = 0;
+    let oldestValuationAsOf: string | null = null;
+    for (const h of holdings) {
+      const latest = latestValuation(h.valuations);
+      if (!latest) continue;
+      if (h.kind === 'liability') manualLiabilities += latest.amount;
+      else manualAssets += latest.amount;
+      const asOf = new Date(latest.asOf).toISOString();
+      if (oldestValuationAsOf === null || asOf < oldestValuationAsOf) oldestValuationAsOf = asOf;
+    }
+    const netWorth = totalBalance + manualAssets - manualLiabilities;
+
     res.json({
-      totalBalance,
+      totalBalance, // synced accounts only (kept for back-compat)
+      netWorth, // headline: synced + manual assets − manual liabilities
+      syncedBalance: totalBalance,
+      manualAssets,
+      manualLiabilities,
+      holdingsCount: holdings.length,
+      oldestValuationAsOf,
       dayOverDay,
       weekOverWeek,
       timestamp: now.toISOString(),
