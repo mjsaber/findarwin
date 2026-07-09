@@ -58,3 +58,17 @@ test('Analysis page loads its category analysis', async ({ page }) => {
   // The three analysis tabs render regardless of AI availability.
   await expect(page.getByText(/Categories/i).first()).toBeVisible();
 });
+
+test('Balance Sheet shows net worth incl. holdings and can add one', async ({ page }) => {
+  await page.goto('/balance-sheet');
+  // Net worth = synced 105,000 + house 650,000 − mortgage 420,000 = 335,000.
+  await expect(page.getByText('$335,000')).toBeVisible();
+  await expect(page.getByText('Family Home')).toBeVisible();
+  await expect(page.getByText('Home Mortgage')).toBeVisible();
+
+  // Add a new asset via the form; it should appear.
+  await page.getByPlaceholder('Name (e.g. Home)').fill('Emergency Cash');
+  await page.getByPlaceholder('Value').fill('15000');
+  await page.getByRole('button', { name: 'Add' }).click();
+  await expect(page.getByText('Emergency Cash')).toBeVisible();
+});

@@ -1,7 +1,8 @@
 import { BrowserRouter, Routes, Route, Link, useLocation } from 'react-router-dom';
-import { LayoutDashboard, Settings as SettingsIcon, Link as LinkIcon, Tags, Receipt, BarChart3, TrendingUp, Building2 } from 'lucide-react';
+import { LayoutDashboard, Settings as SettingsIcon, Link as LinkIcon, Tags, Receipt, BarChart3, TrendingUp, Building2, Scale } from 'lucide-react';
 import Integration from './pages/Integration';
 import Dashboard from './pages/Dashboard';
+import BalanceSheet from './pages/BalanceSheet';
 import SettingsPage from './pages/Settings';
 import Labels from './pages/Labels';
 import Transactions from './pages/Transactions';
@@ -34,6 +35,10 @@ function Layout({ children }: { children: React.ReactNode }) {
                 <Link to="/" className={getLinkClass('/')}>
                   <LayoutDashboard className="w-4 h-4 mr-2" />
                   Dashboard
+                </Link>
+                <Link to="/balance-sheet" className={getLinkClass('/balance-sheet')}>
+                  <Scale className="w-4 h-4 mr-2" />
+                  Balance Sheet
                 </Link>
                 <Link to="/earnings" className={getLinkClass('/earnings')}>
                   <TrendingUp className="w-4 h-4 mr-2" />
@@ -81,6 +86,7 @@ export default function App() {
       <Layout>
         <Routes>
           <Route path="/" element={<Dashboard />} />
+          <Route path="/balance-sheet" element={<BalanceSheet />} />
           <Route path="/earnings" element={<Earnings />} />
           <Route path="/transactions" element={<Transactions />} />
           <Route path="/analysis" element={<Analysis />} />

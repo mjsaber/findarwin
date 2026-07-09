@@ -12,6 +12,8 @@ const DAY = 24 * 60 * 60 * 1000;
 
 async function main() {
   // Clean slate.
+  await prisma.holdingValuation.deleteMany();
+  await prisma.holding.deleteMany();
   await prisma.propertyTransaction.deleteMany();
   await prisma.recurringIncome.deleteMany();
   await prisma.earningsSettings.deleteMany();
@@ -148,6 +150,24 @@ async function main() {
 
   await prisma.earningsSettings.create({
     data: { selectedLabelIds: JSON.stringify([banking.id]) },
+  });
+
+  // Manual balance-sheet holdings.
+  await prisma.holding.create({
+    data: {
+      kind: 'asset',
+      subtype: 'house',
+      name: 'Family Home',
+      valuations: { create: { amount: 650000, asOf: new Date('2026-05-01'), source: 'manual' } },
+    },
+  });
+  await prisma.holding.create({
+    data: {
+      kind: 'liability',
+      subtype: 'mortgage',
+      name: 'Home Mortgage',
+      valuations: { create: { amount: 420000, asOf: new Date('2026-07-01'), source: 'manual' } },
+    },
   });
 
   console.log('[seed-e2e] Seeded e2e database.');
