@@ -76,7 +76,7 @@ function runClaude(prompt: string, args: string[]): Promise<string> {
       out += d.toString();
     });
     child.stderr.on('data', (d: Buffer) => {
-      if (err.length < 4096) err += d.toString();
+      if (err.length < 4096) err += d.toString().slice(0, 4096 - err.length);
     });
     child.on('error', (e) => settle(() => reject(new Error(`Failed to run claude CLI: ${e.message}`))));
     child.stdin.on('error', () => {
@@ -89,8 +89,12 @@ function runClaude(prompt: string, args: string[]): Promise<string> {
       })
     );
 
-    child.stdin.write(prompt);
-    child.stdin.end();
+    try {
+      child.stdin.write(prompt);
+      child.stdin.end();
+    } catch (e) {
+      settle(() => reject(new Error(`Failed to write to claude CLI: ${(e as Error).message}`)));
+    }
   });
 }
 
