@@ -17,7 +17,7 @@ function createGeminiProvider(apiKey: string): AiProvider {
   // Read the model id lazily (at first provider resolution) rather than at
   // module import, so a GEMINI_MODEL override loaded via dotenv.config() is
   // honored. Falls back to a sensible default.
-  const modelId = process.env.GEMINI_MODEL || 'gemini-2.0-flash';
+  const modelId = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
   const genAI = new GoogleGenerativeAI(apiKey);
   const model = genAI.getGenerativeModel({ model: modelId });
   return {
