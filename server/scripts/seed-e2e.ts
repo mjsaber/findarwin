@@ -77,6 +77,15 @@ async function main() {
         amount: -84.5,
         description: 'WHOLE FOODS MARKET',
         postedAt: new Date(now - 1 * DAY),
+        category: 'Groceries',
+      },
+      {
+        accountId: checking.id,
+        simpleFinId: 'e2e-tx-grocery2',
+        amount: -40.25,
+        description: 'TRADER JOES',
+        postedAt: new Date(now - 4 * DAY),
+        category: 'Groceries',
       },
       {
         accountId: checking.id,
@@ -84,6 +93,7 @@ async function main() {
         amount: 3200,
         description: 'ACME CORP PAYROLL',
         postedAt: new Date(now - 3 * DAY),
+        category: 'Income',
       },
       {
         accountId: checking.id,
@@ -91,6 +101,7 @@ async function main() {
         amount: -15.99,
         description: 'NETFLIX SUBSCRIPTION',
         postedAt: new Date(now - 5 * DAY),
+        category: 'Entertainment',
       },
     ],
   });
