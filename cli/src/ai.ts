@@ -1,7 +1,9 @@
+import { spawn, spawnSync } from 'child_process';
+
 /**
- * CLI-side AI provider seam (mirrors the server's). Lazily builds a Gemini
- * provider from config; tests inject a fake so `fin ask` is deterministic and
- * never hits the network.
+ * CLI-side AI provider seam. AI runs through the local Claude CLI (`claude -p`)
+ * using the user's Claude subscription — no API key. Tests inject a fake so
+ * `fin ask` is deterministic and never spawns a real model call.
  */
 export interface AskProvider {
   generateText(prompt: string): Promise<string>;
@@ -17,21 +19,42 @@ export function __resetAskProviderForTests(): void {
   providerOverride = undefined;
 }
 
-export function getAskProvider(geminiApiKey?: string): AskProvider | null {
-  if (providerOverride !== undefined) return providerOverride;
-  if (!geminiApiKey) return null;
-  return createGeminiProvider(geminiApiKey);
+let claudeAvailable: boolean | undefined;
+function isClaudeAvailable(): boolean {
+  if (claudeAvailable === undefined) {
+    try {
+      claudeAvailable = spawnSync('claude', ['--version'], { timeout: 5000 }).status === 0;
+    } catch {
+      claudeAvailable = false;
+    }
+  }
+  return claudeAvailable;
 }
 
-function createGeminiProvider(apiKey: string): AskProvider {
-  // Lazy require so the SDK isn't loaded in tests (which inject a fake).
-  const { GoogleGenerativeAI } = require('@google/generative-ai');
-  const modelId = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
-  const model = new GoogleGenerativeAI(apiKey).getGenerativeModel({ model: modelId });
+export function getAskProvider(): AskProvider | null {
+  if (providerOverride !== undefined) return providerOverride;
+  return isClaudeAvailable() ? createClaudeProvider() : null;
+}
+
+function createClaudeProvider(): AskProvider {
+  const args = ['-p'];
+  if (process.env.CLAUDE_MODEL) args.push('--model', process.env.CLAUDE_MODEL);
   return {
-    async generateText(prompt: string): Promise<string> {
-      const result = await model.generateContent(prompt);
-      return result.response.text();
+    generateText(prompt: string): Promise<string> {
+      return new Promise((resolve, reject) => {
+        const child = spawn('claude', args, { stdio: ['pipe', 'pipe', 'pipe'] });
+        let out = '';
+        let err = '';
+        child.stdout.on('data', (d) => (out += d.toString()));
+        child.stderr.on('data', (d) => (err += d.toString()));
+        child.on('error', (e) => reject(new Error(`Failed to run claude CLI: ${e.message}`)));
+        child.on('close', (code) => {
+          if (code === 0) resolve(out.trim());
+          else reject(new Error(`claude -p exited with ${code}: ${err.trim().slice(0, 300)}`));
+        });
+        child.stdin.write(prompt);
+        child.stdin.end();
+      });
     },
   };
 }

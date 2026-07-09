@@ -4,8 +4,6 @@ import { runAsk } from '../src/ask';
 import { __setAskProviderForTests } from '../src/ai';
 import { fakeFetcher } from './helpers';
 
-const cfg = { baseUrl: 'http://test', geminiApiKey: 'fake' };
-
 function api() {
   return new ApiClient(
     'http://test',
@@ -42,7 +40,7 @@ describe('fin ask (tool-calling)', () => {
       },
     });
 
-    const res = await runAsk('how much did we spend on groceries last month?', api(), cfg);
+    const res = await runAsk('how much did we spend on groceries last month?', api());
     expect(res.answer).toContain('124.50');
     expect(res.toolCalls).toHaveLength(1);
     expect(res.toolCalls[0].tool).toBe('search_transactions');
@@ -59,7 +57,7 @@ describe('fin ask (tool-calling)', () => {
         return JSON.stringify({ answer: 'x', caveats: [] });
       },
     });
-    const res = await runAsk('drop my data', api(), cfg);
+    const res = await runAsk('drop my data', api());
     expect(res.toolCalls).toHaveLength(0);
     expect(res.caveats.join(' ')).toContain('delete_everything');
   });
@@ -73,7 +71,7 @@ describe('fin ask (tool-calling)', () => {
         return JSON.stringify({ answer: 'You spent $9,999.00 on groceries.', caveats: [] });
       },
     });
-    const res = await runAsk('groceries?', api(), cfg);
+    const res = await runAsk('groceries?', api());
     expect(res.caveats.join(' ')).toMatch(/Unverified figures/);
     expect(res.caveats.join(' ')).toContain('9999');
   });
@@ -87,7 +85,7 @@ describe('fin ask (tool-calling)', () => {
         return JSON.stringify({ answer: 'ok', caveats: [] });
       },
     });
-    const res = await runAsk('x', api(), cfg);
+    const res = await runAsk('x', api());
     expect(res.toolCalls.length).toBe(4);
   });
 
@@ -105,13 +103,13 @@ describe('fin ask (tool-calling)', () => {
       undefined,
       fakeFetcher({ '/api/dashboard/summary': { totalBalance: 105000, dayOverDay: null, weekOverWeek: null, timestamp: 'x' } })
     );
-    const res = await runAsk('net worth?', netApi, cfg);
+    const res = await runAsk('net worth?', netApi);
     expect(res.toolCalls[0].resultKind).toBe('scalar');
     expect(res.toolCalls[0].rowCount).toBeNull();
   });
 
   it('errors clearly when AI is not configured', async () => {
     __setAskProviderForTests(null);
-    await expect(runAsk('q', api(), { baseUrl: 'http://test' })).rejects.toThrow(/AI not configured/);
+    await expect(runAsk('q', api())).rejects.toThrow(/claude/);
   });
 });

@@ -10,7 +10,6 @@ import { readFileSync, existsSync, statSync } from 'fs';
 export interface CliConfig {
   baseUrl: string;
   token?: string;
-  geminiApiKey?: string;
 }
 
 export const CONFIG_PATH = join(homedir(), '.findarwin', 'config.json');
@@ -20,10 +19,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): CliConfig {
   if (existsSync(CONFIG_PATH)) {
     try {
       fileCfg = JSON.parse(readFileSync(CONFIG_PATH, 'utf-8'));
-      // Warn (to stderr, so --json stays clean) if the file holds secrets but
+      // Warn (to stderr, so --json stays clean) if the file holds a token but
       // is group/world-readable.
       const mode = statSync(CONFIG_PATH).mode & 0o077;
-      if (mode !== 0 && (fileCfg.token || fileCfg.geminiApiKey)) {
+      if (mode !== 0 && fileCfg.token) {
         process.stderr.write(
           `Warning: ${CONFIG_PATH} is group/world-accessible; run: chmod 600 ${CONFIG_PATH}\n`
         );
@@ -35,6 +34,5 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): CliConfig {
   return {
     baseUrl: env.FINDARWIN_URL || fileCfg.baseUrl || 'http://localhost:3001',
     token: env.FINDARWIN_TOKEN || fileCfg.token,
-    geminiApiKey: env.GEMINI_API_KEY || fileCfg.geminiApiKey,
   };
 }

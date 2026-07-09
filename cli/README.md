@@ -16,10 +16,13 @@ npm link      # optional: puts `fin` on your PATH
 Resolved from env → `~/.findarwin/config.json` (chmod 600) → defaults:
 
 ```json
-{ "baseUrl": "http://localhost:3001", "token": "<optional>", "geminiApiKey": "<for fin ask>" }
+{ "baseUrl": "http://localhost:3001", "token": "<optional>" }
 ```
 
-Env overrides: `FINDARWIN_URL`, `FINDARWIN_TOKEN`, `GEMINI_API_KEY`, `GEMINI_MODEL`.
+Env overrides: `FINDARWIN_URL`, `FINDARWIN_TOKEN`, `CLAUDE_MODEL` (optional).
+
+`fin ask` uses the local **Claude CLI** (`claude -p`) with your Claude
+subscription — no API key. Install Claude Code and sign in.
 
 ## Commands (read-only)
 

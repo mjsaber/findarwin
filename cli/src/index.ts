@@ -123,9 +123,7 @@ program
   .option('--json', 'output a machine-readable JSON envelope', false)
   .action(async (question, opts) => {
     await run(opts.json, async () => {
-      const cfg = loadConfig();
-      const api = new ApiClient(cfg.baseUrl, cfg.token);
-      const result = await runAsk(question, api, cfg);
+      const result = await runAsk(question, makeApi());
       return emit(ok(result, { source: 'ask' }), opts.json, (r) => {
         const lines = [r.answer, ''];
         lines.push('Tools used:');

@@ -1,6 +1,5 @@
 import { z } from 'zod';
 import { ApiClient } from './api';
-import { CliConfig } from './config';
 import { TOOLS, getTool, Tool } from './tools/registry';
 import { getAskProvider, parseJsonObject } from './ai';
 
@@ -165,10 +164,10 @@ const PlanSchema = z.object({
  * facts. Numbers in the answer are verified against the evidence, and every
  * answer carries the tool calls used — provenance, not vibes.
  */
-export async function runAsk(question: string, api: ApiClient, cfg: CliConfig): Promise<AskResult> {
-  const provider = getAskProvider(cfg.geminiApiKey);
+export async function runAsk(question: string, api: ApiClient): Promise<AskResult> {
+  const provider = getAskProvider();
   if (!provider) {
-    throw new Error('AI not configured. Set "geminiApiKey" in ~/.findarwin/config.json or GEMINI_API_KEY.');
+    throw new Error('AI not available: `fin ask` needs the `claude` CLI (install Claude Code and sign in).');
   }
 
   const today = new Date().toISOString().slice(0, 10);

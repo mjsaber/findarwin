@@ -176,7 +176,7 @@ router.post('/analyze', async (req, res) => {
   const { transactions, prompt } = req.body;
 
   if (!isAIEnabled()) {
-    return res.status(503).json({ error: 'AI service not available. GEMINI_API_KEY not configured.' });
+    return res.status(503).json({ error: 'AI service not available (the claude CLI is required).' });
   }
 
   if (!Array.isArray(transactions) || transactions.length === 0) {

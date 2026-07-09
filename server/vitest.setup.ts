@@ -24,8 +24,6 @@ if (!existsSync(workerDb)) {
 
 process.env.DATABASE_URL = `file:${workerDb}`;
 
-// Tests must never hit the real Gemini API. Force AI-off by default via the
-// provider seam (authoritative even if .env is reloaded); AI-path tests opt in
-// explicitly with __setAiProviderForTests(fakeProvider).
-delete process.env.GEMINI_API_KEY;
+// Tests must never spawn the real Claude CLI. Force AI-off by default via the
+// provider seam; AI-path tests opt in explicitly with a fake provider.
 __setAiProviderForTests(null);

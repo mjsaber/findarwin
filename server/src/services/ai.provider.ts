@@ -1,29 +1,54 @@
-import { GoogleGenerativeAI } from '@google/generative-ai';
+import { spawn, spawnSync } from 'child_process';
 
 /**
  * Injectable seam for the LLM backend.
  *
- * The old code built a `GoogleGenerativeAI` singleton at import time from
- * `process.env.GEMINI_API_KEY`, which made every AI code path impossible to
- * test deterministically (no key in CI => the null branch always ran). This
- * resolves the provider lazily and lets tests swap in a fake.
+ * AI runs through the local **Claude CLI** (`claude -p`) using the user's Claude
+ * subscription — no API key. Resolution is lazy and cached; tests swap in a fake
+ * so no real model call happens.
  */
 export interface AiProvider {
   /** Send a prompt, return the model's raw text response. */
   generateText(prompt: string): Promise<string>;
 }
 
-function createGeminiProvider(apiKey: string): AiProvider {
-  // Read the model id lazily (at first provider resolution) rather than at
-  // module import, so a GEMINI_MODEL override loaded via dotenv.config() is
-  // honored. Falls back to a sensible default.
-  const modelId = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
-  const genAI = new GoogleGenerativeAI(apiKey);
-  const model = genAI.getGenerativeModel({ model: modelId });
+let claudeAvailable: boolean | undefined;
+
+/** Whether the `claude` CLI is installed and runnable. Cached. */
+function isClaudeAvailable(): boolean {
+  if (claudeAvailable === undefined) {
+    try {
+      const r = spawnSync('claude', ['--version'], { timeout: 5000 });
+      claudeAvailable = r.status === 0;
+    } catch {
+      claudeAvailable = false;
+    }
+  }
+  return claudeAvailable;
+}
+
+function createClaudeProvider(): AiProvider {
+  // Optional model override; otherwise the CLI's configured default is used.
+  const args = ['-p'];
+  if (process.env.CLAUDE_MODEL) args.push('--model', process.env.CLAUDE_MODEL);
+
   return {
-    async generateText(prompt: string): Promise<string> {
-      const result = await model.generateContent(prompt);
-      return result.response.text();
+    generateText(prompt: string): Promise<string> {
+      return new Promise((resolve, reject) => {
+        const child = spawn('claude', args, { stdio: ['pipe', 'pipe', 'pipe'] });
+        let out = '';
+        let err = '';
+        child.stdout.on('data', (d) => (out += d.toString()));
+        child.stderr.on('data', (d) => (err += d.toString()));
+        child.on('error', (e) => reject(new Error(`Failed to run claude CLI: ${e.message}`)));
+        child.on('close', (code) => {
+          if (code === 0) resolve(out.trim());
+          else reject(new Error(`claude -p exited with ${code}: ${err.trim().slice(0, 300)}`));
+        });
+        // Pass the whole prompt on stdin (avoids arg-length limits on big lists).
+        child.stdin.write(prompt);
+        child.stdin.end();
+      });
     },
   };
 }
@@ -32,7 +57,7 @@ function createGeminiProvider(apiKey: string): AiProvider {
 let cachedProvider: AiProvider | null | undefined;
 
 /**
- * Get the active AI provider, or null when no API key is configured.
+ * Get the active AI provider, or null when the Claude CLI isn't available.
  * Resolution is lazy and cached.
  */
 export function getAiProvider(): AiProvider | null {
@@ -44,8 +69,7 @@ export function getAiProvider(): AiProvider | null {
         generateText: async () => '## Analysis\n\nNo red flags found in these transactions.',
       };
     } else {
-      const key = process.env.GEMINI_API_KEY;
-      cachedProvider = key ? createGeminiProvider(key) : null;
+      cachedProvider = isClaudeAvailable() ? createClaudeProvider() : null;
     }
   }
   return cachedProvider;
@@ -56,7 +80,7 @@ export function __setAiProviderForTests(provider: AiProvider | null): void {
   cachedProvider = provider;
 }
 
-/** Test-only: clear the override so the next call re-resolves from env. */
+/** Test-only: clear the override so the next call re-resolves. */
 export function __resetAiProviderForTests(): void {
   cachedProvider = undefined;
 }

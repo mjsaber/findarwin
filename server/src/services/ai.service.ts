@@ -84,7 +84,7 @@ export function parseJsonArrayResponse(text: string): unknown[] | null {
 }
 
 /**
- * Categorize transactions using Gemini AI
+ * Categorize transactions using the Claude CLI
  * Falls back to null if AI is not available
  */
 export async function categorizeTransactionsAI(
@@ -92,7 +92,7 @@ export async function categorizeTransactionsAI(
 ): Promise<CategoryResult[] | null> {
   const provider = getAiProvider();
   if (!provider) {
-    console.log('[AI] Gemini API key not configured, skipping AI categorization');
+    console.log('[AI] claude CLI not available, skipping AI categorization');
     return null;
   }
 
@@ -208,7 +208,7 @@ export async function batchCategorizeTransactions(
 }
 
 /**
- * Detect recurring transactions using Gemini AI
+ * Detect recurring transactions using the Claude CLI
  * Falls back to null if AI is not available
  */
 export async function detectRecurringAI(
@@ -216,7 +216,7 @@ export async function detectRecurringAI(
 ): Promise<RecurringResult[] | null> {
   const provider = getAiProvider();
   if (!provider) {
-    console.log('[AI] Gemini API key not configured, skipping AI recurring detection');
+    console.log('[AI] claude CLI not available, skipping AI recurring detection');
     return null;
   }
 
@@ -349,7 +349,7 @@ export function getPropertyAnalyzePromptTemplate(): string {
 }
 
 /**
- * Analyze property transactions using Gemini AI
+ * Analyze property transactions using the Claude CLI
  * Returns free-form markdown analysis
  * Accepts an optional custom prompt to allow user editing
  */
@@ -359,7 +359,7 @@ export async function analyzePropertyTransactionsAI(
 ): Promise<string | null> {
   const provider = getAiProvider();
   if (!provider) {
-    console.log('[AI] Gemini API key not configured, skipping property analysis');
+    console.log('[AI] claude CLI not available, skipping property analysis');
     return null;
   }
 
