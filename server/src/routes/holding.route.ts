@@ -1,20 +1,18 @@
 import { Router } from 'express';
 import prisma from '../prisma';
 import { isValidDateInput } from '../utils/date';
+import { latestValuation } from '../utils/holdings';
 
 const router = Router();
 
 const KINDS = ['asset', 'liability'];
 
-/** Latest valuation for a holding = highest asOf, tie-broken by createdAt. */
-function latestOf(valuations: { amount: number; asOf: Date; source: string; note: string | null; createdAt: Date }[]) {
-  if (valuations.length === 0) return null;
-  const sorted = [...valuations].sort((a, b) => {
-    const d = new Date(b.asOf).getTime() - new Date(a.asOf).getTime();
-    return d !== 0 ? d : new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
-  });
-  const v = sorted[0];
-  return { amount: v.amount, asOf: v.asOf, source: v.source, note: v.note };
+/** Latest valuation projected to the API shape (amount/asOf/source/note). */
+function latestOf(
+  valuations: { amount: number; asOf: Date; source: string; note: string | null; createdAt: Date }[]
+) {
+  const v = latestValuation(valuations);
+  return v ? { amount: v.amount, asOf: v.asOf, source: v.source, note: v.note } : null;
 }
 
 // POST /holdings — create a holding with its initial valuation
@@ -108,7 +106,10 @@ router.patch('/:id', async (req, res) => {
     data.kind = kind;
   }
   if (currency !== undefined) data.currency = String(currency);
-  if (active !== undefined) data.active = Boolean(active);
+  if (active !== undefined) {
+    if (typeof active !== 'boolean') return res.status(400).json({ error: 'active must be a boolean' });
+    data.active = active;
+  }
 
   try {
     const h = await prisma.holding.update({ where: { id }, data, include: { valuations: true } });
@@ -158,7 +159,7 @@ router.get('/:id/valuations', async (req, res) => {
   try {
     const valuations = await prisma.holdingValuation.findMany({
       where: { holdingId: id },
-      orderBy: { asOf: 'desc' },
+      orderBy: [{ asOf: 'desc' }, { createdAt: 'desc' }],
     });
     res.json(valuations);
   } catch (error: any) {

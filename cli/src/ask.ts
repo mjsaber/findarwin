@@ -56,8 +56,10 @@ function summarize(toolName: string, data: unknown): { facts: Record<string, unk
         manualAssets: round2(d.manualAssets),
         manualLiabilities: round2(d.manualLiabilities),
         oldestValuationAsOf: d.oldestValuationAsOf ?? null,
-        dayChange: d.dayOverDay ? round2(d.dayOverDay.changeAmount) : null,
-        weekChange: d.weekOverWeek ? round2(d.weekOverWeek.changeAmount) : null,
+        // Deltas are synced-accounts-only (manual holdings have no daily history).
+        changeBasis: d.changeBasis ?? 'synced_accounts_only',
+        syncedDayChange: d.dayOverDay ? round2(d.dayOverDay.changeAmount) : null,
+        syncedWeekChange: d.weekOverWeek ? round2(d.weekOverWeek.changeAmount) : null,
       },
     };
   }

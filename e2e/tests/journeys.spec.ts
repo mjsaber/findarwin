@@ -5,7 +5,7 @@ import { test, expect } from '@playwright/test';
 
 test('Dashboard shows net worth and synced accounts', async ({ page }) => {
   await page.goto('/');
-  await expect(page.getByText('Total Net Worth')).toBeVisible();
+  await expect(page.getByText('Net Worth').first()).toBeVisible();
   await expect(page.getByText('Everyday Checking')).toBeVisible();
   await expect(page.getByText('Brokerage 401k')).toBeVisible();
 });

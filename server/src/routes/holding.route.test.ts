@@ -52,6 +52,26 @@ describe('Holdings (balance-sheet items)', () => {
     expect(hist.body[0].amount).toBe(540000); // newest first
   });
 
+  it('rejects a non-boolean active on PATCH (no "false"→true footgun)', async () => {
+    const h = await request(app).post('/holdings').send({ kind: 'asset', subtype: 'cash', name: 'C', amount: 1 });
+    const res = await request(app).patch(`/holdings/${h.body.id}`).send({ active: 'false' });
+    expect(res.status).toBe(400);
+    // still active (not silently coerced)
+    expect((await request(app).get('/holdings')).body).toHaveLength(1);
+  });
+
+  it('latest valuation breaks asOf ties by later createdAt (list + summary agree)', async () => {
+    const h = await request(app).post('/holdings').send({ kind: 'asset', subtype: 'cash', name: 'C', amount: 100, asOf: '2026-06-01' });
+    // Second valuation, SAME asOf, created later → should win.
+    await request(app).post(`/holdings/${h.body.id}/valuations`).send({ amount: 250, asOf: '2026-06-01' });
+
+    const list = await request(app).get('/holdings');
+    expect(list.body[0].latest.amount).toBe(250);
+    const summary = await request(app).get('/api/dashboard/summary');
+    expect(summary.body.manualAssets).toBe(250);
+    expect(summary.body.changeBasis).toBe('synced_accounts_only');
+  });
+
   it('deletes a holding (cascades valuations)', async () => {
     const h = await request(app).post('/holdings').send({ kind: 'asset', subtype: 'car', name: 'Car', amount: 20000 });
     expect((await request(app).delete(`/holdings/${h.body.id}`)).status).toBe(200);

@@ -30,25 +30,35 @@ interface HistoryEntry {
   totalBalance: number;
 }
 
+interface NetWorthSummary {
+  netWorth: number;
+  syncedBalance: number;
+  manualAssets: number;
+  manualLiabilities: number;
+}
+
 export default function Dashboard() {
   const [labels, setLabels] = useState<Label[]>([]);
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [selectedLabelIds, setSelectedLabelIds] = useState<string[]>([]);
   const [groupedHistory, setGroupedHistory] = useState<HistoryEntry[]>([]);
   const [isInitialized, setIsInitialized] = useState(false);
+  const [summary, setSummary] = useState<NetWorthSummary | null>(null);
 
   // Fetch labels and accounts on mount
   useEffect(() => {
     const fetchData = async () => {
       try {
-        const [labelsRes, accountsRes] = await Promise.all([
+        const [labelsRes, accountsRes, summaryRes] = await Promise.all([
           axios.get(`${API_URL}/labels`),
           axios.get(`${API_URL}/accounts`),
+          axios.get(`${API_URL}/api/dashboard/summary`),
         ]);
 
         const fetchedLabels = labelsRes.data;
         setLabels(fetchedLabels);
         setAccounts(accountsRes.data);
+        setSummary(summaryRes.data);
 
         // Initialize selection: all labels except "mortgage" (case-insensitive)
         const initialSelection = fetchedLabels
@@ -166,9 +176,17 @@ export default function Dashboard() {
       {/* Summary Cards */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
         <div className="bg-white p-6 rounded-lg shadow">
-          <h3 className="text-gray-500 text-sm font-medium">Total Net Worth</h3>
-          <p className={`text-3xl font-bold mt-2 ${totalBalance >= 0 ? 'text-gray-900' : 'text-red-600'}`}>
-            {formatCurrency(totalBalance)}
+          <h3 className="text-gray-500 text-sm font-medium">Net Worth</h3>
+          <p
+            className={`text-3xl font-bold mt-2 ${(summary?.netWorth ?? totalBalance) >= 0 ? 'text-gray-900' : 'text-red-600'}`}
+          >
+            {formatCurrency(summary?.netWorth ?? totalBalance)}
+          </p>
+          <p className="text-xs text-gray-400 mt-1">
+            Selected accounts: {formatCurrency(totalBalance)}
+            {summary && (summary.manualAssets > 0 || summary.manualLiabilities > 0)
+              ? ` · incl. manual ${formatCurrency(summary.manualAssets - summary.manualLiabilities)}`
+              : ''}
           </p>
         </div>
         <div className="bg-white p-6 rounded-lg shadow">

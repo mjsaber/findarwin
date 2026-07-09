@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import prisma from '../prisma';
+import { latestValuation } from '../utils/holdings';
 
 const router = Router();
 
@@ -53,18 +54,6 @@ function computeChange(
   return { previousBalance, changeAmount, changePercent };
 }
 
-/** Latest valuation = highest asOf, tie-broken by createdAt. */
-function latestValuation(
-  valuations: { amount: number; asOf: Date; createdAt: Date }[]
-): { amount: number; asOf: Date } | null {
-  if (valuations.length === 0) return null;
-  const sorted = [...valuations].sort((a, b) => {
-    const d = new Date(b.asOf).getTime() - new Date(a.asOf).getTime();
-    return d !== 0 ? d : new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
-  });
-  return { amount: sorted[0].amount, asOf: sorted[0].asOf };
-}
-
 // GET /api/dashboard/summary
 router.get('/summary', async (req, res) => {
   try {
@@ -114,6 +103,9 @@ router.get('/summary', async (req, res) => {
       manualLiabilities,
       holdingsCount: holdings.length,
       oldestValuationAsOf,
+      // dayOverDay/weekOverWeek reflect SYNCED ACCOUNTS ONLY (manual holdings
+      // have no daily history yet).
+      changeBasis: 'synced_accounts_only',
       dayOverDay,
       weekOverWeek,
       timestamp: now.toISOString(),

@@ -39,6 +39,7 @@ interface DashboardSummary {
   manualLiabilities: number;
   holdingsCount: number;
   oldestValuationAsOf: string | null;
+  changeBasis: string;
   dayOverDay: { previousBalance: number; changeAmount: number; changePercent: number } | null;
   weekOverWeek: { previousBalance: number; changeAmount: number; changePercent: number } | null;
   timestamp: string;
