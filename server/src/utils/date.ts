@@ -20,6 +20,31 @@ export function endOfDayUtc(dateStr: string): Date {
 }
 
 /**
+ * Whether a query-param date string is valid: a full ISO timestamp, or a
+ * strict YYYY-MM-DD that is also a real calendar date (rejects 2026-99-99,
+ * 2026-02-30, and non-dates).
+ */
+function isValidCalendarDate(datePart: string): boolean {
+  const d = new Date(datePart + 'T00:00:00.000Z');
+  return !isNaN(d.getTime()) && d.toISOString().slice(0, 10) === datePart;
+}
+
+export function isValidDateInput(s: string): boolean {
+  const trimmed = s.trim();
+  // Strict date-only, with calendar-validity round-trip.
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+    return isValidCalendarDate(trimmed);
+  }
+  // Strict ISO 8601 timestamp (Z or ±hh:mm). Validate the DATE part strictly —
+  // V8 silently rolls over impossible timestamps like 2026-02-30T00:00:00Z —
+  // and require the full string to parse.
+  if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/.test(trimmed)) {
+    return isValidCalendarDate(trimmed.slice(0, 10)) && !isNaN(new Date(trimmed).getTime());
+  }
+  return false;
+}
+
+/**
  * Bucket key for a timestamp, computed in UTC. `day`/`month` return the UTC
  * calendar period; `week` returns the UTC Monday of that week.
  */

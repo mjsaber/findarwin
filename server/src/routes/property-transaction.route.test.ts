@@ -113,6 +113,18 @@ describe('Property Transaction Endpoints', () => {
       expect(res.body.error).toContain('party is required');
     });
 
+    it('should reject an invalid date string (no 500)', async () => {
+      const res = await request(app)
+        .post('/property-transactions/sync')
+        .send({
+          transactions: [
+            { date: '2026-02-30', type: 'Cash In', party: 'T', property: 'P', description: 'D', amount: 1 },
+          ],
+        });
+      expect(res.status).toBe(400);
+      expect(res.body.error).toContain('date');
+    });
+
     it('should reject invalid amount type', async () => {
       const res = await request(app)
         .post('/property-transactions/sync')

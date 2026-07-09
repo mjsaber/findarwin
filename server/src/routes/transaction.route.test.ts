@@ -247,6 +247,22 @@ describe('Transaction date-window correctness', () => {
     await resetDb();
   });
 
+  it('rejects malformed/impossible date params with 400', async () => {
+    for (const bad of ['not-a-date', '2026-99-99', '2026-02-30', '2026-02-30T00:00:00Z']) {
+      const res = await request(app).get(`/transactions?accountId=${accountId}&startDate=${bad}`);
+      expect(res.status).toBe(400);
+    }
+    const ok = await request(app).get(`/transactions?accountId=${accountId}&startDate=2026-03-01`);
+    expect(ok.status).toBe(200);
+  });
+
+  it('rejects malformed date params on /trends too', async () => {
+    const res = await request(app).get(`/transactions/trends?accountId=${accountId}&endDate=2026-02-30`);
+    expect(res.status).toBe(400);
+    const ok = await request(app).get(`/transactions/trends?accountId=${accountId}&endDate=2026-03-31`);
+    expect(ok.status).toBe(200);
+  });
+
   it('includes transactions on the endDate day (inclusive, date-only end)', async () => {
     const res = await request(app).get(
       `/transactions?accountId=${accountId}&startDate=2026-03-01&endDate=2026-03-31`

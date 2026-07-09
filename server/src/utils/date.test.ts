@@ -1,5 +1,20 @@
 import { describe, it, expect } from 'vitest';
-import { endOfDayUtc, periodKeyUtc } from './date';
+import { endOfDayUtc, periodKeyUtc, isValidDateInput } from './date';
+
+describe('isValidDateInput', () => {
+  it('accepts valid date-only and ISO timestamps', () => {
+    expect(isValidDateInput('2026-06-01')).toBe(true);
+    expect(isValidDateInput('2026-06-01T12:30:00Z')).toBe(true);
+    expect(isValidDateInput('2026-06-01T12:30:00.000+02:00')).toBe(true);
+  });
+  it('rejects malformed and impossible dates', () => {
+    expect(isValidDateInput('not-a-date')).toBe(false);
+    expect(isValidDateInput('2026-99-99')).toBe(false);
+    expect(isValidDateInput('2026-02-30')).toBe(false);
+    expect(isValidDateInput('2026-02-30T00:00:00Z')).toBe(false);
+    expect(isValidDateInput('06/01/2026')).toBe(false);
+  });
+});
 
 describe('endOfDayUtc', () => {
   it('extends a date-only string to the last ms of that UTC day', () => {

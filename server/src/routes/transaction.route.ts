@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import prisma from '../prisma';
-import { endOfDayUtc, periodKeyUtc } from '../utils/date';
+import { endOfDayUtc, periodKeyUtc, isValidDateInput } from '../utils/date';
 
 const router = Router();
 
@@ -11,6 +11,13 @@ const MAX_LIMIT = 1000;
 router.get('/', async (req, res) => {
   try {
     const { accountId, startDate, endDate, limit, offset } = req.query;
+
+    if (typeof startDate === 'string' && startDate && !isValidDateInput(startDate)) {
+      return res.status(400).json({ error: 'startDate must be a valid YYYY-MM-DD date' });
+    }
+    if (typeof endDate === 'string' && endDate && !isValidDateInput(endDate)) {
+      return res.status(400).json({ error: 'endDate must be a valid YYYY-MM-DD date' });
+    }
 
     // Parse pagination
     const parsedLimit = Math.min(
@@ -111,6 +118,13 @@ router.get('/', async (req, res) => {
 router.get('/trends', async (req, res) => {
   try {
     const { accountId, startDate, endDate, groupBy } = req.query;
+
+    if (typeof startDate === 'string' && startDate && !isValidDateInput(startDate)) {
+      return res.status(400).json({ error: 'startDate must be a valid YYYY-MM-DD date' });
+    }
+    if (typeof endDate === 'string' && endDate && !isValidDateInput(endDate)) {
+      return res.status(400).json({ error: 'endDate must be a valid YYYY-MM-DD date' });
+    }
 
     // Build where clause
     const where: {

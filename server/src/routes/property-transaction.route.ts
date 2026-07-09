@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { createHash } from 'crypto';
 import prisma from '../prisma';
+import { isValidDateInput } from '../utils/date';
 import { isAIEnabled, analyzePropertyTransactionsAI, getPropertyAnalyzePromptTemplate } from '../services/ai.service';
 
 const router = Router();
@@ -69,8 +70,8 @@ router.post('/sync', async (req, res) => {
 
   for (let i = 0; i < transactions.length; i++) {
     const t = transactions[i];
-    if (!t.date || typeof t.date !== 'string') {
-      return res.status(400).json({ error: `Transaction ${i}: date is required (string)` });
+    if (!t.date || typeof t.date !== 'string' || !isValidDateInput(t.date)) {
+      return res.status(400).json({ error: `Transaction ${i}: date must be a valid date string` });
     }
     if (!t.type || typeof t.type !== 'string') {
       return res.status(400).json({ error: `Transaction ${i}: type is required` });
@@ -212,6 +213,13 @@ router.get('/', async (req, res) => {
   const { startDate, endDate, property, party } = req.query;
   const limit = Math.min(parseInt(req.query.limit as string) || 50, 200);
   const offset = parseInt(req.query.offset as string) || 0;
+
+  if (typeof startDate === 'string' && startDate && !isValidDateInput(startDate)) {
+    return res.status(400).json({ error: 'startDate must be a valid YYYY-MM-DD date' });
+  }
+  if (typeof endDate === 'string' && endDate && !isValidDateInput(endDate)) {
+    return res.status(400).json({ error: 'endDate must be a valid YYYY-MM-DD date' });
+  }
 
   try {
     const whereClauses: string[] = [];
