@@ -33,6 +33,12 @@ const NetWorthInput = z.object({}).strict();
 
 interface DashboardSummary {
   totalBalance: number;
+  netWorth: number;
+  syncedBalance: number;
+  manualAssets: number;
+  manualLiabilities: number;
+  holdingsCount: number;
+  oldestValuationAsOf: string | null;
   dayOverDay: { previousBalance: number; changeAmount: number; changePercent: number } | null;
   weekOverWeek: { previousBalance: number; changeAmount: number; changePercent: number } | null;
   timestamp: string;
@@ -40,11 +46,24 @@ interface DashboardSummary {
 
 export const getNetWorth: Tool<Record<string, never>, DashboardSummary> = {
   name: 'get_networth',
-  description: 'Current total net worth across all accounts, with day-over-day and week-over-week change.',
+  description:
+    'Net worth = synced account balances + manual assets − manual liabilities, plus the synced balance, manual asset/liability totals, and day/week change.',
   input: NetWorthInput,
   resultKind: 'scalar',
   readOnly: true,
   run: (api) => api.get<DashboardSummary>('/api/dashboard/summary'),
+};
+
+// ---- list_holdings -----------------------------------------------------------
+
+export const listHoldings: Tool<Record<string, never>, unknown> = {
+  name: 'list_holdings',
+  description:
+    "List manual balance-sheet holdings (assets and liabilities: house, car, cash, crypto, 529, mortgage, loans, ...) with each one's latest value and as-of date.",
+  input: z.object({}).strict(),
+  resultKind: 'rows',
+  readOnly: true,
+  run: (api) => api.get('/holdings'),
 };
 
 // ---- search_transactions -----------------------------------------------------
@@ -180,6 +199,7 @@ export const recurringIncomeSummary: Tool<Record<string, never>, unknown> = {
 export const TOOLS: ReadonlyArray<Tool<any, any>> = Object.freeze([
   getNetWorth,
   searchTransactions,
+  listHoldings,
   listLabels,
   propertySummary,
   recurringIncomeSummary,

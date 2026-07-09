@@ -51,7 +51,11 @@ function summarize(toolName: string, data: unknown): { facts: Record<string, unk
   if (toolName === 'get_networth') {
     return {
       facts: {
-        totalBalance: round2(d.totalBalance),
+        netWorth: round2(d.netWorth),
+        syncedBalance: round2(d.syncedBalance),
+        manualAssets: round2(d.manualAssets),
+        manualLiabilities: round2(d.manualLiabilities),
+        oldestValuationAsOf: d.oldestValuationAsOf ?? null,
         dayChange: d.dayOverDay ? round2(d.dayOverDay.changeAmount) : null,
         weekChange: d.weekOverWeek ? round2(d.weekOverWeek.changeAmount) : null,
       },

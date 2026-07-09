@@ -48,11 +48,16 @@ program
     await run(opts.json, async () => {
       const data = await getNetWorth.run(makeApi(), {});
       return emit(ok(data, { source: 'get_networth' }), opts.json, (d) => {
-        const lines = [`Net worth: ${money(d.totalBalance)}`];
+        const lines = [`Net worth: ${money(d.netWorth)}`];
+        lines.push(`  Synced accounts: ${money(d.syncedBalance)}`);
+        if (d.manualAssets) lines.push(`  Manual assets:   ${money(d.manualAssets)}`);
+        if (d.manualLiabilities) lines.push(`  Manual debts:   -${money(d.manualLiabilities)}`);
         if (d.dayOverDay)
-          lines.push(`  Day:  ${signed(d.dayOverDay.changeAmount)} (${pct(d.dayOverDay.changePercent)})`);
+          lines.push(`  Day (synced):  ${signed(d.dayOverDay.changeAmount)} (${pct(d.dayOverDay.changePercent)})`);
         if (d.weekOverWeek)
-          lines.push(`  Week: ${signed(d.weekOverWeek.changeAmount)} (${pct(d.weekOverWeek.changePercent)})`);
+          lines.push(`  Week (synced): ${signed(d.weekOverWeek.changeAmount)} (${pct(d.weekOverWeek.changePercent)})`);
+        if (d.oldestValuationAsOf)
+          lines.push(`  (oldest manual value as of ${d.oldestValuationAsOf.slice(0, 10)})`);
         return lines.join('\n');
       });
     });
