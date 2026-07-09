@@ -79,8 +79,9 @@ function runClaude(prompt: string, args: string[]): Promise<string> {
       if (err.length < 4096) err += d.toString().slice(0, 4096 - err.length);
     });
     child.on('error', (e) => settle(() => reject(new Error(`Failed to run claude CLI: ${e.message}`))));
-    child.stdin.on('error', () => {
-      /* EPIPE if claude exits early; close/error handler settles */
+    child.stdin.on('error', (e: NodeJS.ErrnoException) => {
+      // EPIPE just means claude exited early — the close/error handler settles.
+      if (e.code !== 'EPIPE') settle(() => reject(new Error(`claude stdin error: ${e.message}`)));
     });
     child.on('close', (code) =>
       settle(() => {
