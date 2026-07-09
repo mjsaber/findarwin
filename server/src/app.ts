@@ -9,6 +9,7 @@ import analysisRoutes from './routes/analysis.route';
 import earningsRoutes from './routes/earnings.route';
 import propertyTransactionRoutes from './routes/property-transaction.route';
 import dashboardRoutes from './routes/dashboard.route';
+import holdingRoutes from './routes/holding.route';
 import { optionalBearerAuth } from './middleware/auth';
 
 const app = express();
@@ -28,6 +29,7 @@ app.use('/api/analysis', analysisRoutes);
 app.use('/earnings', earningsRoutes);
 app.use('/property-transactions', propertyTransactionRoutes);
 app.use('/api/dashboard', dashboardRoutes);
+app.use('/holdings', holdingRoutes);
 
 app.get('/health', (req, res) => {
   res.status(200).json({ status: 'ok' });

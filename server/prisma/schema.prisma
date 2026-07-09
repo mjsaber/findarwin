@@ -114,3 +114,35 @@ model PropertyTransaction {
   @@index([property])
   @@index([party])
 }
+
+// A manually-tracked balance-sheet item (house, car, cash, crypto, 529,
+// mortgage, loan, ...). Identity is separate from valuation so net-worth
+// history works from day one. kind = "asset" | "liability".
+model Holding {
+  id         String              @id @default(uuid())
+  kind       String              // "asset" | "liability"
+  subtype    String              // "house" | "car" | "cash" | "crypto" | "529" | "mortgage" | "loan" | "other"
+  name       String
+  currency   String              @default("USD")
+  active     Boolean             @default(true)
+  createdAt  DateTime            @default(now())
+  updatedAt  DateTime            @updatedAt
+  valuations HoldingValuation[]
+
+  @@index([kind])
+  @@index([active])
+}
+
+model HoldingValuation {
+  id        String   @id @default(uuid())
+  holdingId String
+  amount    Float // always stored positive; kind determines +/- in net worth
+  asOf      DateTime // the date this value is "as of"
+  source    String   @default("manual") // "manual" | "estimated"
+  note      String?
+  createdAt DateTime @default(now())
+  holding   Holding  @relation(fields: [holdingId], references: [id], onDelete: Cascade)
+
+  @@index([holdingId])
+  @@index([asOf])
+}
