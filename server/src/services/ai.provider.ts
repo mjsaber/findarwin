@@ -60,12 +60,15 @@ function runClaude(prompt: string, args: string[]): Promise<string> {
       CLAUDE_TIMEOUT_MS
     );
 
-    child.stdout.on('data', (d: Buffer) => {
-      outBytes += d.length;
+    // setEncoding uses a StringDecoder, so multi-byte UTF-8 characters split
+    // across chunk boundaries decode correctly.
+    child.stdout.setEncoding('utf8');
+    child.stdout.on('data', (d: string) => {
+      outBytes += Buffer.byteLength(d);
       if (outBytes > MAX_OUTPUT_BYTES) {
         return settle(() => reject(new Error('claude -p output exceeded size cap')));
       }
-      out += d.toString();
+      out += d;
     });
     child.stderr.on('data', (d: Buffer) => {
       if (err.length < 4096) err += d.toString().slice(0, 4096 - err.length);
@@ -92,8 +95,11 @@ function runClaude(prompt: string, args: string[]): Promise<string> {
 }
 
 function createClaudeProvider(): AiProvider {
+  // Pure text generation: prompts embed untrusted transaction text, so the
+  // spawned session must not have tools ('--tools ""') or MCP servers
+  // (--strict-mcp-config with no --mcp-config) a prompt injection could drive.
   // Optional model override; otherwise the CLI's configured default is used.
-  const args = ['-p'];
+  const args = ['-p', '--tools', '', '--strict-mcp-config'];
   if (process.env.CLAUDE_MODEL) args.push('--model', process.env.CLAUDE_MODEL);
   return { generateText: (prompt: string) => runClaude(prompt, args) };
 }

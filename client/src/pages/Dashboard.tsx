@@ -49,16 +49,21 @@ export default function Dashboard() {
   useEffect(() => {
     const fetchData = async () => {
       try {
-        const [labelsRes, accountsRes, summaryRes] = await Promise.all([
+        const [labelsRes, accountsRes] = await Promise.all([
           axios.get(`${API_URL}/labels`),
           axios.get(`${API_URL}/accounts`),
-          axios.get(`${API_URL}/api/dashboard/summary`),
         ]);
 
         const fetchedLabels = labelsRes.data;
         setLabels(fetchedLabels);
         setAccounts(accountsRes.data);
-        setSummary(summaryRes.data);
+
+        // Net-worth summary is a display enhancement — if the endpoint is
+        // unavailable, the card is hidden but the dashboard still loads.
+        axios
+          .get(`${API_URL}/api/dashboard/summary`)
+          .then((res) => setSummary(res.data))
+          .catch((err) => console.error('Failed to fetch net worth summary', err));
 
         // Initialize selection: all labels except "mortgage" (case-insensitive)
         const initialSelection = fetchedLabels

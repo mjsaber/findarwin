@@ -18,7 +18,12 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): CliConfig {
   let fileCfg: Partial<CliConfig> = {};
   if (existsSync(CONFIG_PATH)) {
     try {
-      fileCfg = JSON.parse(readFileSync(CONFIG_PATH, 'utf-8'));
+      const parsed: unknown = JSON.parse(readFileSync(CONFIG_PATH, 'utf-8'));
+      // JSON.parse can return null/arrays/primitives; only accept an object,
+      // otherwise property access below would throw outside this try.
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        fileCfg = parsed as Partial<CliConfig>;
+      }
       // Warn (to stderr, so --json stays clean) if the file holds a token but
       // is group/world-readable.
       const mode = statSync(CONFIG_PATH).mode & 0o077;

@@ -11,6 +11,14 @@ import { propertyTransactionHash } from '../src/routes/property-transaction.rout
 const DAY = 24 * 60 * 60 * 1000;
 
 async function main() {
+  // This script wipes every table. Refuse to run against anything but an
+  // explicitly e2e-named database (e.g. file:./prisma/e2e.db).
+  if (!process.env.DATABASE_URL?.includes('e2e')) {
+    throw new Error(
+      `Refusing to seed: DATABASE_URL must point at an e2e database, got "${process.env.DATABASE_URL}"`
+    );
+  }
+
   // Clean slate.
   await prisma.holdingValuation.deleteMany();
   await prisma.holding.deleteMany();
