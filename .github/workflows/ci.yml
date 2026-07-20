@@ -8,6 +8,10 @@ on:
 jobs:
   server:
     runs-on: ubuntu-latest
+    env:
+      # prisma.config.ts requires DATABASE_URL for every prisma CLI command
+      # (incl. generate). Tests override this with per-worker DBs.
+      DATABASE_URL: file:./prisma/ci.db
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -75,6 +79,10 @@ jobs:
       - name: Install server deps
         working-directory: server
         run: npm install && npx prisma generate
+        env:
+          # prisma.config.ts requires DATABASE_URL even for generate; the
+          # actual e2e DB URL is set inline by playwright's webServer command.
+          DATABASE_URL: file:./prisma/ci.db
       - name: Install client deps
         working-directory: client
         run: npm install
