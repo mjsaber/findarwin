@@ -20,6 +20,10 @@ export interface SyncResult {
   error?: string;
   /** Non-fatal per-institution errors reported by SimpleFIN (errors[]). */
   partialErrors?: string[];
+  /** Feed entries skipped because they duplicate another entry (same institution + name). */
+  duplicatesSkipped?: number;
+  /** Existing accounts whose SimpleFIN id changed (reconnect) and were re-linked in place. */
+  accountsRelinked?: number;
 }
 
 interface SimpleFINTransaction {
@@ -43,6 +47,51 @@ interface SimpleFINAccount {
 // the two sync endpoints, or a startup + manual sync) can never race to create
 // duplicate accounts. Concurrent callers share the single in-flight run.
 let syncInProgress: Promise<SyncResult> | null = null;
+
+/**
+ * Identity of the underlying bank account, independent of which SimpleFIN
+ * connection exposes it. Bridge account names carry a last-4 suffix (e.g.
+ * "CPC CHECKING (0150)"), so institution + name identifies one real account.
+ */
+function accountIdentityKey(institution: string, name: string): string {
+  return `${institution.trim().toUpperCase()}|${name.trim().toUpperCase().replace(/\s+/g, ' ')}`;
+}
+
+/**
+ * SimpleFIN can expose the same bank account more than once — e.g. a joint
+ * account visible in two connections, each under its own SimpleFIN id. Keep
+ * one feed entry per identity, preferring the id that already has a DB row
+ * (the oldest row wins, so accumulated history/labels are preserved).
+ */
+function dedupeFeedAccounts(
+  accounts: SimpleFINAccount[],
+  existingRank: Map<string, number>
+): { kept: SimpleFINAccount[]; skipped: SimpleFINAccount[] } {
+  const byIdentity = new Map<string, SimpleFINAccount[]>();
+  for (const acc of accounts) {
+    const key = accountIdentityKey(acc.org.name, acc.name);
+    const group = byIdentity.get(key);
+    if (group) group.push(acc);
+    else byIdentity.set(key, [acc]);
+  }
+
+  const kept: SimpleFINAccount[] = [];
+  const skipped: SimpleFINAccount[] = [];
+  for (const group of byIdentity.values()) {
+    if (group.length === 1) {
+      kept.push(group[0]);
+      continue;
+    }
+    const keeper = [...group].sort(
+      (a, b) => (existingRank.get(a.id) ?? Infinity) - (existingRank.get(b.id) ?? Infinity)
+    )[0];
+    kept.push(keeper);
+    for (const acc of group) {
+      if (acc !== keeper) skipped.push(acc);
+    }
+  }
+  return { kept, skipped };
+}
 
 export function syncAccounts(): Promise<SyncResult> {
   if (syncInProgress) {
@@ -121,11 +170,58 @@ async function doSyncAccounts(): Promise<SyncResult> {
     let historyRecordsSkipped = 0;
     let transactionsCreated = 0;
     let transactionsUpdated = 0;
+    let accountsRelinked = 0;
     const syncedAccounts = [];
 
-    for (const acc of accounts) {
+    // Rank existing rows by age so in-feed duplicates resolve to the row that
+    // already holds accumulated history/labels.
+    const existingAccounts = await prisma.account.findMany({
+      select: { id: true, simpleFinId: true, accountName: true, institutionName: true, createdAt: true },
+      orderBy: { createdAt: 'asc' },
+    });
+    const existingRank = new Map<string, number>();
+    existingAccounts.forEach((a, i) => {
+      if (a.simpleFinId) existingRank.set(a.simpleFinId, i);
+    });
+
+    const { kept, skipped } = dedupeFeedAccounts(accounts, existingRank);
+    for (const dup of skipped) {
+      console.warn(
+        `[SimpleFIN] Skipping duplicate feed entry for "${dup.org.name} / ${dup.name}" (id ${dup.id})`
+      );
+    }
+    const feedIds = new Set(accounts.map((a) => a.id));
+
+    for (const acc of kept) {
       const balance = parseFloat(acc.balance);
       const balanceDate = new Date(acc['balance-date'] * 1000);
+
+      // Reconnect tolerance: an unknown SimpleFIN id whose institution+name
+      // matches exactly one existing row that the feed no longer mentions is
+      // the same bank account under a new connection — re-link it in place so
+      // history and label survive, instead of creating a duplicate account.
+      if (!existingRank.has(acc.id)) {
+        const key = accountIdentityKey(acc.org.name, acc.name);
+        const orphans = existingAccounts.filter(
+          (a) =>
+            a.simpleFinId &&
+            !feedIds.has(a.simpleFinId) &&
+            accountIdentityKey(a.institutionName ?? '', a.accountName ?? '') === key
+        );
+        if (orphans.length === 1) {
+          await prisma.account.update({
+            where: { id: orphans[0].id },
+            data: { simpleFinId: acc.id },
+          });
+          const orphanId = orphans[0].simpleFinId;
+          const prevRank = orphanId ? existingRank.get(orphanId) : undefined;
+          existingRank.set(acc.id, prevRank ?? existingAccounts.length);
+          accountsRelinked++;
+          console.log(
+            `[SimpleFIN] Re-linked "${acc.org.name} / ${acc.name}" to new id ${acc.id} (was ${orphans[0].simpleFinId})`
+          );
+        }
+      }
 
       // Race-safe dedup: upsert on the unique simpleFinId. Even if two syncs
       // overlap, the unique constraint guarantees one account row per id.
@@ -141,6 +237,8 @@ async function doSyncAccounts(): Promise<SyncResult> {
           lastUpdated: balanceDate,
         },
         update: {
+          accountName: acc.name,
+          institutionName: acc.org.name,
           balance: balance,
           lastUpdated: balanceDate,
         },
@@ -186,6 +284,8 @@ async function doSyncAccounts(): Promise<SyncResult> {
       transactionsCreated,
       transactionsUpdated,
       ...(partialErrors.length > 0 ? { partialErrors } : {}),
+      ...(skipped.length > 0 ? { duplicatesSkipped: skipped.length } : {}),
+      ...(accountsRelinked > 0 ? { accountsRelinked } : {}),
     };
   } catch (error) {
     const errorMessage = formatSyncError(error);

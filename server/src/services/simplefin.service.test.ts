@@ -241,6 +241,177 @@ describe('syncAccounts account dedup + partial errors', () => {
   });
 });
 
+describe('syncAccounts duplicate-tolerance (same account via multiple connections / reconnects)', () => {
+  const originalEnv = process.env.ACCESS_URL;
+  const nowSec = Math.floor(Date.now() / 1000);
+
+  function okResponse(body: any) {
+    return {
+      data: body,
+      status: 200,
+      statusText: 'OK',
+      headers: {},
+      config: { headers: new AxiosHeaders() },
+    };
+  }
+
+  function feedAccount(overrides: Partial<Record<string, any>> = {}) {
+    return {
+      id: 'conn1-acct',
+      name: 'CPC CHECKING (0150)',
+      balance: '500.00',
+      'balance-date': nowSec,
+      currency: 'USD',
+      org: { name: 'Chase Bank' },
+      transactions: [],
+      ...overrides,
+    };
+  }
+
+  beforeEach(async () => {
+    process.env.ACCESS_URL = 'https://user:pass@beta-bridge.simplefin.org/simplefin';
+    mockedGet.mockReset();
+    await prisma.syncLog.deleteMany();
+    await prisma.transaction.deleteMany();
+    await prisma.balanceHistory.deleteMany();
+    await prisma.account.deleteMany();
+  });
+
+  afterEach(() => {
+    if (originalEnv) process.env.ACCESS_URL = originalEnv;
+    else delete process.env.ACCESS_URL;
+  });
+
+  it('collapses the same account exposed by two connections, preferring the existing row', async () => {
+    const existing = await prisma.account.create({
+      data: {
+        simpleFinId: 'conn1-acct',
+        accountName: 'CPC CHECKING (0150)',
+        institutionName: 'Chase Bank',
+        balance: 400,
+      },
+    });
+
+    mockedGet.mockResolvedValue(
+      okResponse({
+        accounts: [
+          feedAccount({
+            id: 'conn2-acct',
+            transactions: [
+              { id: 'conn2-tx1', posted: nowSec, amount: '-10.00', description: 'Coffee' },
+            ],
+          }),
+          feedAccount({
+            id: 'conn1-acct',
+            transactions: [
+              { id: 'conn1-tx1', posted: nowSec, amount: '-10.00', description: 'Coffee' },
+            ],
+          }),
+        ],
+      })
+    );
+
+    const result = await syncAccounts();
+    expect(result.success).toBe(true);
+    expect(result.count).toBe(1);
+    expect(result.duplicatesSkipped).toBe(1);
+
+    const accounts = await prisma.account.findMany();
+    expect(accounts).toHaveLength(1);
+    expect(accounts[0].id).toBe(existing.id);
+    expect(accounts[0].simpleFinId).toBe('conn1-acct');
+    expect(accounts[0].balance).toBe(500);
+
+    // The skipped connection's copy of the transactions must not be ingested
+    const txs = await prisma.transaction.findMany();
+    expect(txs).toHaveLength(1);
+    expect(txs[0].simpleFinId).toBe('conn1-tx1');
+  });
+
+  it('collapses in-feed duplicates even when neither id is known yet', async () => {
+    mockedGet.mockResolvedValue(
+      okResponse({
+        accounts: [feedAccount({ id: 'conn1-acct' }), feedAccount({ id: 'conn2-acct' })],
+      })
+    );
+
+    const result = await syncAccounts();
+    expect(result.success).toBe(true);
+    expect(result.count).toBe(1);
+    expect(result.duplicatesSkipped).toBe(1);
+    expect(await prisma.account.count()).toBe(1);
+  });
+
+  it('re-links an existing account when a reconnect changes its SimpleFIN id', async () => {
+    const label = await prisma.label.create({ data: { name: 'Banking-relink-test' } });
+    const existing = await prisma.account.create({
+      data: {
+        simpleFinId: 'old-connection-id',
+        accountName: 'CPC CHECKING (0150)',
+        institutionName: 'Chase Bank',
+        balance: 400,
+        labelId: label.id,
+      },
+    });
+    await prisma.balanceHistory.create({
+      data: { accountId: existing.id, balance: 400, timestamp: new Date(Date.now() - 48 * 3600 * 1000) },
+    });
+
+    // Feed no longer contains old-connection-id; same org+name arrives under a new id
+    mockedGet.mockResolvedValue(okResponse({ accounts: [feedAccount({ id: 'new-connection-id' })] }));
+
+    const result = await syncAccounts();
+    expect(result.success).toBe(true);
+    expect(result.accountsRelinked).toBe(1);
+
+    const accounts = await prisma.account.findMany();
+    expect(accounts).toHaveLength(1);
+    expect(accounts[0].id).toBe(existing.id);
+    expect(accounts[0].simpleFinId).toBe('new-connection-id');
+    expect(accounts[0].labelId).toBe(label.id);
+    // Prior history is preserved on the same row
+    expect(await prisma.balanceHistory.count({ where: { accountId: existing.id } })).toBeGreaterThanOrEqual(1);
+
+    await prisma.label.delete({ where: { id: label.id } });
+  });
+
+  it('does not merge distinct accounts that share an institution', async () => {
+    mockedGet.mockResolvedValue(
+      okResponse({
+        accounts: [
+          feedAccount({ id: 'a1', name: 'CPC CHECKING (8892)' }),
+          feedAccount({ id: 'a2', name: 'CPC CHECKING (0150)' }),
+        ],
+      })
+    );
+
+    const result = await syncAccounts();
+    expect(result.success).toBe(true);
+    expect(result.count).toBe(2);
+    expect(result.duplicatesSkipped ?? 0).toBe(0);
+    expect(await prisma.account.count()).toBe(2);
+  });
+
+  it('refreshes a stale account name from the feed on upsert', async () => {
+    await prisma.account.create({
+      data: {
+        simpleFinId: 'conn1-acct',
+        accountName: 'CPC CHECKING',
+        institutionName: 'Chase Bank',
+        balance: 400,
+      },
+    });
+
+    mockedGet.mockResolvedValue(okResponse({ accounts: [feedAccount()] }));
+
+    const result = await syncAccounts();
+    expect(result.success).toBe(true);
+
+    const account = await prisma.account.findUnique({ where: { simpleFinId: 'conn1-acct' } });
+    expect(account?.accountName).toBe('CPC CHECKING (0150)');
+  });
+});
+
 // We'll test the deduplication logic directly
 describe('Sync Deduplication Logic', () => {
   let accountId: string;
